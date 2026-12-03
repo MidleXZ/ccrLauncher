@@ -26,7 +26,7 @@ import {
   relativeDateLabel,
   timeAgo
 } from '../lib/format'
-import PixelAvatar from '../components/PixelAvatar'
+import MinecraftAvatar from '../components/MinecraftAvatar'
 import LoaderBadge from '../components/LoaderBadge'
 
 export default function HomePage(): React.JSX.Element {
@@ -225,17 +225,25 @@ export default function HomePage(): React.JSX.Element {
           <div className="profile-card panel">
             <div className="profile-head">
               <span className="eyebrow">Your profile</span>
-              <span className="chip chip-green">Local</span>
+              <span className="chip chip-green">{profile?.mode === 'online' ? 'Online' : 'Local'}</span>
             </div>
             <div className="profile-watermark">
-              <PixelAvatar name={profile?.username ?? 'Player'} className="avatar-xl" />
+              <MinecraftAvatar
+                name={profile?.username ?? 'Player'}
+                skinUrl={profile?.mode === 'online' ? profile.skinUrl : undefined}
+                className="avatar-xl"
+              />
             </div>
             <div className="profile-id">
-              <PixelAvatar name={profile?.username ?? 'Player'} className="avatar-lg" />
+              <MinecraftAvatar
+                name={profile?.username ?? 'Player'}
+                skinUrl={profile?.mode === 'online' ? profile.skinUrl : undefined}
+                className="avatar-lg"
+              />
               <div>
                 <h3>{profile?.username ?? 'Player'}</h3>
                 <p>
-                  <span className="dot" /> Offline profile · ready
+                  <span className="dot" /> {profile?.mode === 'online' ? 'Microsoft profile' : 'Offline profile'} · ready
                 </p>
               </div>
             </div>

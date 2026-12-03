@@ -26,6 +26,8 @@ export interface Profile {
   mode: 'offline' | 'online'
   /** MinecraftAuth serialized token chain, encrypted with the OS keychain. */
   authDataEnc?: string
+  /** Active Minecraft skin texture URL, fetched from the official profile API. */
+  skinUrl?: string
 }
 
 export interface AuthState {

@@ -1,7 +1,7 @@
 import { Blocks, Home, Layers, Settings } from 'lucide-react'
 import { useStore, type Page } from '../store'
 import BrandMark from './BrandMark'
-import PixelAvatar from './PixelAvatar'
+import MinecraftAvatar from './MinecraftAvatar'
 
 const NAV: { page: Page; label: string; icon: React.ReactNode }[] = [
   { page: 'home', label: 'Home', icon: <Home /> },
@@ -50,7 +50,11 @@ export default function Sidebar(): React.JSX.Element {
           aria-label="Open profile settings"
           data-tip={profile?.username ?? 'Profile'}
         >
-          <PixelAvatar name={profile?.username ?? 'Player'} className="avatar-sm" />
+          <MinecraftAvatar
+            name={profile?.username ?? 'Player'}
+            skinUrl={profile?.mode === 'online' ? profile.skinUrl : undefined}
+            className="avatar-sm"
+          />
           <span className="status-dot" />
         </button>
       </div>

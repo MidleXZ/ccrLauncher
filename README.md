@@ -20,6 +20,8 @@ Modrinth or CurseForge with one click.
   files into an instance.
 - **Launch pipeline** — Java detection, memory controls, live download progress, game console and
   play-time tracking.
+- **Microsoft profile** — online accounts show their current Minecraft skin in the launcher; offline
+  profiles keep the generated pixel avatar.
 - **Polished dark UI** — glass panels, animated activity drawer, accent themes and version artwork.
 
 ## Requirements

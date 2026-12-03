@@ -71,7 +71,7 @@ export class MinecraftAuthService {
           message: 'Enter the code in Microsoft’s sign-in page to continue.'
         })
       })
-      this.saveAccount(result)
+      await this.saveAccount(result)
       this.config.setOnboarded(true)
       emit({ status: 'success' })
     } catch (error) {
@@ -108,11 +108,13 @@ export class MinecraftAuthService {
 
     const savedAuth = JSON.parse(decrypt(profile.authDataEnc)) as Record<string, unknown>
     const session = await this.runHelper('session', savedAuth)
-    this.saveAccount(session)
+    await this.saveAccount(session)
     return this.session!
   }
 
-  private saveAccount(result: SessionMessage): void {
+  private async saveAccount(result: SessionMessage): Promise<void> {
+    const oldSkinUrl = this.config.get().profile.skinUrl
+    const skinUrl = await this.fetchActiveSkinUrl(result.accessToken).catch(() => undefined)
     this.session = {
       accessToken: result.accessToken,
       uuid: result.uuid,
@@ -122,8 +124,30 @@ export class MinecraftAuthService {
     this.config.setOnlineAccount({
       username: result.name,
       uuid: result.uuid,
-      authDataEnc: encrypt(JSON.stringify(result.authData))
+      authDataEnc: encrypt(JSON.stringify(result.authData)),
+      ...(skinUrl || oldSkinUrl ? { skinUrl: skinUrl ?? oldSkinUrl } : {})
     })
+  }
+
+  private async fetchActiveSkinUrl(accessToken: string): Promise<string | undefined> {
+    const response = await fetch('https://api.minecraftservices.com/minecraft/profile', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(8_000)
+    })
+    if (!response.ok) return undefined
+    const profile = (await response.json()) as {
+      skins?: Array<{ url?: string; state?: string }>
+    }
+    const active = profile.skins?.find((skin) => skin.state === 'ACTIVE' && skin.url) ?? profile.skins?.[0]
+    if (!active?.url) return undefined
+    try {
+      const texture = new URL(active.url)
+      if (texture.hostname !== 'textures.minecraft.net') return undefined
+      texture.protocol = 'https:'
+      return texture.toString()
+    } catch {
+      return undefined
+    }
   }
 
   private helperLibDir(): string {

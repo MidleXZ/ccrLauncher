@@ -21,7 +21,6 @@ import { coverFor } from '../lib/covers'
 import { formatPlaytime, loaderLabel, plural, timeAgo, errorText } from '../lib/format'
 import LoaderBadge from './LoaderBadge'
 import Modal from './Modal'
-import PixelAvatar from './PixelAvatar'
 
 type DetailTab = 'overview' | 'settings' | 'mods'
 

@@ -1,6 +1,6 @@
 import { ChevronDown, DownloadCloud, Minus, Square, X } from 'lucide-react'
 import { useStore, type Page } from '../store'
-import PixelAvatar from './PixelAvatar'
+import MinecraftAvatar from './MinecraftAvatar'
 
 const PAGE_META: Record<Page, { title: string; subtitle: string }> = {
   home: { title: 'Home', subtitle: 'Your library at a glance' },
@@ -55,10 +55,14 @@ export default function TopBar(): React.JSX.Element {
         </button>
 
         <button className="topbar-account" onClick={() => setPage('settings')}>
-          <PixelAvatar name={profile?.username ?? 'Player'} className="avatar-sm" />
+          <MinecraftAvatar
+            name={profile?.username ?? 'Player'}
+            skinUrl={profile?.mode === 'online' ? profile.skinUrl : undefined}
+            className="avatar-sm"
+          />
           <span className="account-name">
             <strong>{profile?.username ?? 'Player'}</strong>
-            <small>Local profile</small>
+            <small>{profile?.mode === 'online' ? 'Microsoft account' : 'Local profile'}</small>
           </span>
           <ChevronDown />
         </button>

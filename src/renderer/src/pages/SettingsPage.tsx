@@ -24,7 +24,7 @@ import {
 import type { AccentName, JavaInfo } from '../../../shared/types'
 import { useStore } from '../store'
 import { errorText } from '../lib/format'
-import PixelAvatar from '../components/PixelAvatar'
+import MinecraftAvatar from '../components/MinecraftAvatar'
 import MicrosoftSignIn from '../components/MicrosoftSignIn'
 
 const ACCENTS: { value: AccentName; label: string; color: string }[] = [
@@ -274,7 +274,11 @@ export default function SettingsPage(): React.JSX.Element {
           </div>
 
           <div className="profile-editor">
-            <PixelAvatar name={username || 'Player'} className="avatar-xl" />
+            <MinecraftAvatar
+              name={username || 'Player'}
+              skinUrl={online ? config?.profile.skinUrl : undefined}
+              className="avatar-xl"
+            />
             <div className="profile-editor-copy">
               <div className="field">
                 <label className="field-label" htmlFor="profile-username">

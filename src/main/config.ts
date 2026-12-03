@@ -197,6 +197,7 @@ export class ConfigStore {
     username: string
     uuid: string
     authDataEnc: string
+    skinUrl?: string
   }): AppConfig {
     this.config.profile = { ...account, mode: 'online' }
     this.save()
