@@ -1,0 +1,95 @@
+import { useEffect } from 'react'
+import { RefreshCw } from 'lucide-react'
+import { useStore } from './store'
+import BrandMark from './components/BrandMark'
+import Sidebar from './components/Sidebar'
+import TopBar from './components/TopBar'
+import TaskDrawer from './components/TaskDrawer'
+import Toasts from './components/Toasts'
+import CreateInstanceModal from './components/CreateInstanceModal'
+import InstanceDetailModal from './components/InstanceDetailModal'
+import ModDetailModal from './components/ModDetailModal'
+import HomePage from './pages/HomePage'
+import InstancesPage from './pages/InstancesPage'
+import ModsPage from './pages/ModsPage'
+import SettingsPage from './pages/SettingsPage'
+import OnboardingPage from './pages/OnboardingPage'
+
+export default function App(): React.JSX.Element {
+  const init = useStore((state) => state.init)
+  const initialized = useStore((state) => state.initialized)
+  const config = useStore((state) => state.config)
+  const bootstrapError = useStore((state) => state.bootstrapError)
+  const retryBootstrap = useStore((state) => state.retryBootstrap)
+  const page = useStore((state) => state.ui.page)
+  const ui = useStore((state) => state.ui)
+
+  useEffect(() => {
+    void init()
+  }, [init])
+
+  const accent = config?.settings.accent
+  useEffect(() => {
+    if (accent) document.documentElement.dataset.accent = accent
+  }, [accent])
+
+  if (!config) {
+    return (
+      <div className="splash">
+        <div className="splash-inner">
+          <BrandMark />
+          <div className="splash-word">CCR Launcher</div>
+          {bootstrapError ? (
+            <>
+              <div className="splash-sub" style={{ color: 'var(--red)' }}>
+                Could not start the launcher
+              </div>
+              <p className="splash-error">{bootstrapError}</p>
+              <button className="btn btn-accent" onClick={() => void retryBootstrap()}>
+                <RefreshCw /> Try again
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="splash-sub">
+                {initialized ? 'Preparing your library' : 'Starting up'}
+              </div>
+              <div className="splash-line" />
+            </>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  if (!config.onboarded) return <OnboardingPage />
+
+  return (
+    <div className="app">
+      <div className="app-ambient" />
+      <div className="app-grain" />
+
+      <div className="app-shell">
+        <Sidebar />
+        <div className="main">
+          <TopBar />
+          <div className="content" key={page}>
+            {page === 'home' && <HomePage />}
+            {page === 'instances' && <InstancesPage />}
+            {page === 'mods' && <ModsPage />}
+            {page === 'settings' && <SettingsPage />}
+          </div>
+        </div>
+      </div>
+
+      {ui.createInstanceOpen && <CreateInstanceModal />}
+      {ui.instanceDetailId && <InstanceDetailModal instanceId={ui.instanceDetailId} />}
+      {ui.modDetail && (
+        <ModDetailModal source={ui.modDetail.source} id={ui.modDetail.id} />
+      )}
+
+      <TaskDrawer />
+      <Toasts />
+    </div>
+  )
+}
