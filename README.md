@@ -1,0 +1,115 @@
+# CCR Launcher
+
+A modern Minecraft: Java Edition launcher built with Electron, React and TypeScript. CCR keeps every
+world in its own instance, installs Fabric, Quilt, Forge and NeoForge for you, and adds mods from
+Modrinth or CurseForge with one click.
+
+![CCR Launcher](build/icon.png)
+
+## Features
+
+- **Isolated instances** — each instance has its own mods, saves, configs and memory settings.
+  Create, pin, duplicate or delete them from the Instances page.
+- **Loader support** — vanilla, Fabric, Quilt, Forge and NeoForge. Loader files are resolved from the
+  official meta APIs (Forge/NeoForge use their installer).
+- **One-click mods** — browse Modrinth without an account, or connect a free CurseForge API key to
+  search both libraries. Required dependencies are installed automatically.
+- **Guided setup** — the New instance wizard walks through game, tuning, an optional OneClient mod pack
+  (18 Polyfrost client mods for Fabric) and a review step before creating the instance.
+- **Installed mod manager** — enable, disable, reinstall or remove mods, and import local `.jar`
+  files into an instance.
+- **Launch pipeline** — Java detection, memory controls, live download progress, game console and
+  play-time tracking.
+- **Polished dark UI** — glass panels, animated activity drawer, accent themes and version artwork.
+
+## Requirements
+
+- Node.js 20+ (Node 22 recommended)
+- Java 21+ for Minecraft 1.21.x, and Java 25+ for Minecraft 26.x (the launcher detects installed
+  runtimes and picks one that satisfies the game version)
+- Linux, Windows or macOS
+
+## Quick start
+
+Use the launcher scripts to install dependencies, build and start CCR in one step:
+
+- **Linux / macOS:** `./run.sh`
+- **Windows:** double-click `run.bat` (or run `run.bat` from a terminal)
+
+Pass `dev` to start with hot reload instead: `./run.sh dev` or `run.bat dev`.
+
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+Useful scripts:
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start Electron with Vite hot reload |
+| `npm run typecheck` | Type-check the main and renderer processes |
+| `npm run build` | Production build into `out/` |
+| `npm run start` | Preview the production build |
+| `npm run dist` | Build and package the current platform |
+| `npm run dist:linux` | Package an AppImage and `.deb` |
+| `npm run dist:win` | Package an NSIS installer |
+| `npm run dist:mac` | Package a `.dmg` |
+
+## Online mode (Microsoft sign-in)
+
+The first time CCR opens, it asks whether to play in **online mode** (a Microsoft account that owns
+Minecraft Java Edition) or **offline mode** (any username). You can switch later in **Settings → Profile**.
+
+Online mode uses Microsoft browser sign-in with PKCE, then exchanges the session through Xbox Live and
+Minecraft Services. It needs your own Azure app client ID that is configured for personal Microsoft
+accounts and approved by Mojang for Minecraft services. Add the native-client redirect URI
+`https://login.microsoftonline.com/common/oauth2/nativeclient` and enable public client flows. Do not
+reuse another launcher's client ID. Set your approved ID before starting the launcher:
+
+```bash
+CCR_MICROSOFT_CLIENT_ID=<your-approved-client-id> ./run.sh
+```
+
+Without it, the online option is hidden and offline mode is the only choice. Refresh tokens
+are encrypted with the operating system keychain. If the system has no secure storage, online sign-in is
+refused rather than saving tokens in plain text.
+
+## CurseForge API key
+
+CurseForge requires an API key for third-party launchers. Create a free key at
+[console.curseforge.com](https://console.curseforge.com/) and add it in **Settings → CurseForge**.
+The key is stored locally in the launcher config. Modrinth works without a key.
+
+## Profiles
+
+CCR currently uses local offline profiles — enter any display name in Settings and the launcher
+derives a stable offline UUID. No Microsoft sign-in is required.
+
+## Project layout
+
+```
+src/
+  main/                Electron main process
+    services/          Mojang, loaders, Modrinth, CurseForge, mods, launcher
+    ipc.ts             Typed IPC handlers
+    config.ts          JSON config store and paths
+  preload/             Context-isolated window.api bridge
+  renderer/src/
+    pages/             Home, Instances, Mods, Settings
+    components/        Modals, drawers, sidebar, cards, toasts
+    styles/            Design system and page styles
+    store.ts           Zustand state and IPC subscriptions
+  shared/types.ts      Shared data model and API contract
+```
+
+## Notes
+
+- Game assets, libraries and versions are shared under the configured Minecraft root; mods, saves and
+  configs live under each instance directory.
+- Forge and NeoForge installers are executed with the detected Java runtime and may take longer on
+  first launch.
+- CCR Launcher is not affiliated with Mojang, Microsoft, Modrinth or CurseForge.
+# ccrLauncher
