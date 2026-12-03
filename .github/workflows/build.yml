@@ -1,0 +1,76 @@
+name: Build installers
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }} installer
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            target: --win nsis
+            artifact: release/*.exe
+          - name: macOS
+            os: macos-latest
+            target: --mac pkg
+            artifact: release/*.pkg
+          - name: Linux
+            os: ubuntu-latest
+            target: --linux AppImage
+            artifact: release/*.AppImage
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Linux AppImage dependency
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfuse2
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Prepare Windows icon from logo/white.png
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install --user Pillow
+          python -c "from PIL import Image; Image.open('logo/white.png').convert('RGBA').save('build/icon.ico', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+
+      - name: Build authentication helper
+        run: npm run auth:build
+
+      - name: Package installer
+        run: npx electron-builder ${{ matrix.target }}
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccr-launcher-${{ matrix.name }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
