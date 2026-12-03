@@ -100,7 +100,7 @@ export default function Select({
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('resize', onResize)
     window.addEventListener('scroll', onScroll, true)
-    if (searchable) setTimeout(() => searchRef.current?.focus(), 30)
+    if (searchable) setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 30)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('resize', onResize)
