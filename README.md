@@ -4,7 +4,7 @@ A modern Minecraft: Java Edition launcher built with Electron, React and TypeScr
 world in its own instance, installs Fabric, Quilt, Forge and NeoForge for you, and adds mods from
 Modrinth or CurseForge with one click.
 
-![CCR Launcher](build/icon.png)
+![CCR Launcher](logo/white.png)
 
 ## Features
 
