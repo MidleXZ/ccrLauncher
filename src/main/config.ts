@@ -196,7 +196,7 @@ export class ConfigStore {
   setOnlineAccount(account: {
     username: string
     uuid: string
-    refreshTokenEnc: string
+    authDataEnc: string
   }): AppConfig {
     this.config.profile = { ...account, mode: 'online' }
     this.save()

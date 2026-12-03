@@ -52,6 +52,7 @@ Useful scripts:
 | `npm run dev` | Start Electron with Vite hot reload |
 | `npm run typecheck` | Type-check the main and renderer processes |
 | `npm run build` | Production build into `out/` |
+| `npm run auth:build` | Rebuild the MinecraftAuth Java helper |
 | `npm run start` | Preview the production build |
 | `npm run dist` | Build and package the current platform |
 | `npm run dist:linux` | Package an AppImage and `.deb` |
@@ -60,22 +61,15 @@ Useful scripts:
 
 ## Online mode (Microsoft sign-in)
 
-The first time CCR opens, it asks whether to play in **online mode** (a Microsoft account that owns
-Minecraft Java Edition) or **offline mode** (any username). You can switch later in **Settings → Profile**.
+The first time CCR opens, choose **online mode** (a Microsoft account that owns Minecraft Java Edition)
+or **offline mode** (any username). You can sign in or out later in **Settings → Profile**.
 
-Online mode uses Microsoft browser sign-in with PKCE, then exchanges the session through Xbox Live and
-Minecraft Services. It needs your own Azure app client ID that is configured for personal Microsoft
-accounts and approved by Mojang for Minecraft services. Add the native-client redirect URI
-`https://login.microsoftonline.com/common/oauth2/nativeclient` and enable public client flows. Do not
-reuse another launcher's client ID. Set your approved ID before starting the launcher:
-
-```bash
-CCR_MICROSOFT_CLIENT_ID=<your-approved-client-id> ./run.sh
-```
-
-Without it, the online option is hidden and offline mode is the only choice. Refresh tokens
-are encrypted with the operating system keychain. If the system has no secure storage, online sign-in is
-refused rather than saving tokens in plain text.
+Online login uses the MinecraftAuth Java library's recommended device-code flow and token lifecycle.
+It uses the library's default Minecraft Java title-auth configuration; CCR does not ask users to create
+an Azure app registration or borrow another launcher's OAuth client ID. The token chain is refreshed by
+MinecraftAuth and encrypted with the operating system's secure storage. Java 8 or later is required for
+the small authentication helper. The helper dependency is licensed under LGPL-3.0; see
+`auth-helper/README.md` and `auth-helper/MinecraftAuth-LICENSE`.
 
 ## CurseForge API key
 

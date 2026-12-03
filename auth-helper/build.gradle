@@ -1,0 +1,30 @@
+plugins {
+    id 'application'
+}
+
+group = 'com.midlexz.ccr'
+version = '0.1.0'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'net.raphimc:MinecraftAuth:5.0.2'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+application {
+    applicationName = 'ccr-auth-helper'
+    mainClass = 'com.midlexz.ccr.auth.MinecraftAuthBridge'
+}
+
+tasks.register('stageRuntime', Copy) {
+    dependsOn tasks.named('installDist')
+    from layout.buildDirectory.dir('install/ccr-auth-helper/lib')
+    into layout.projectDirectory.dir('runtime/lib')
+}

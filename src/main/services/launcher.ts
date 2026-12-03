@@ -10,7 +10,7 @@ import { detectJava, requiredJavaMajor } from './java'
 import { LoaderService } from './loaders'
 import type { MojangService } from './mojang'
 import { tasks } from './tasks'
-import type { MicrosoftAuth } from './microsoft-browser'
+import type { MinecraftAuthService } from './minecraft-auth'
 import { offlineUuid } from '../config'
 
 interface RunningGame {
@@ -33,7 +33,7 @@ export class LauncherService {
     private config: ConfigStore,
     private mojang: MojangService,
     private loaders: LoaderService,
-    private auth: MicrosoftAuth
+    private auth: MinecraftAuthService
   ) {}
 
   getState(): LaunchState {

@@ -24,8 +24,8 @@ export interface Profile {
   username: string
   uuid: string
   mode: 'offline' | 'online'
-  /** Microsoft refresh token, encrypted with the OS keychain. Only set in online mode. */
-  refreshTokenEnc?: string
+  /** MinecraftAuth serialized token chain, encrypted with the OS keychain. */
+  authDataEnc?: string
 }
 
 export interface AuthState {

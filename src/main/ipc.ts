@@ -16,7 +16,7 @@ import { LoaderService } from './services/loaders'
 import { LauncherService } from './services/launcher'
 import { ModsService } from './services/mods'
 import { ModrinthService } from './services/modrinth'
-import { MicrosoftAuth } from './services/microsoft-browser'
+import { MinecraftAuthService } from './services/minecraft-auth'
 import { MojangService } from './services/mojang'
 import { tasks } from './services/tasks'
 
@@ -36,7 +36,7 @@ export interface Services {
   curseforge: CurseforgeService
   mods: ModsService
   launcher: LauncherService
-  auth: MicrosoftAuth
+  auth: MinecraftAuthService
 }
 
 export function createServices(): Services {
@@ -46,7 +46,7 @@ export function createServices(): Services {
   const modrinth = new ModrinthService()
   const curseforge = new CurseforgeService(() => config.get().settings.curseforgeKey)
   const mods = new ModsService(config, modrinth, curseforge)
-  const auth = new MicrosoftAuth(config)
+  const auth = new MinecraftAuthService(config)
   const launcher = new LauncherService(config, mojang, loaders, auth)
   return { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth }
 }
@@ -86,12 +86,12 @@ export function registerIpc(services: Services): void {
     notifyConfig()
     return bootstrap()
   })
-  ipcMain.handle('auth:start', async (event) => {
+  ipcMain.handle('auth:start', async () => {
     try {
       await auth.startSignIn((state) => {
         if (state.status === 'success') notifyConfig()
         broadcast('auth:state', state)
-      }, BrowserWindow.fromWebContents(event.sender))
+      })
     } catch (error) {
       broadcast('auth:state', {
         status: 'error',
