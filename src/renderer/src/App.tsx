@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useStore } from './store'
+import BackgroundMusic from './components/BackgroundMusic'
 import BackgroundVideo from './components/BackgroundVideo'
 import BrandMark from './components/BrandMark'
 import Sidebar from './components/Sidebar'
@@ -34,8 +35,9 @@ export default function App(): React.JSX.Element {
     if (accent) document.documentElement.dataset.accent = accent
   }, [accent])
 
+  let content: React.ReactNode
   if (!config) {
-    return (
+    content = (
       <div className="splash">
         <BackgroundVideo />
         <div className="background-shade" />
@@ -63,38 +65,45 @@ export default function App(): React.JSX.Element {
         </div>
       </div>
     )
-  }
+  } else if (!config.onboarded) {
+    content = <OnboardingPage />
+  } else {
+    content = (
+      <div className="app">
+        <BackgroundVideo />
+        <div className="background-shade" />
+        <div className="app-ambient" />
+        <div className="app-grain" />
 
-  if (!config.onboarded) return <OnboardingPage />
-
-  return (
-    <div className="app">
-      <BackgroundVideo />
-      <div className="background-shade" />
-      <div className="app-ambient" />
-      <div className="app-grain" />
-
-      <div className="app-shell">
-        <Sidebar />
-        <div className="main">
-          <TopBar />
-          <div className="content" key={page}>
-            {page === 'home' && <HomePage />}
-            {page === 'instances' && <InstancesPage />}
-            {page === 'mods' && <ModsPage />}
-            {page === 'settings' && <SettingsPage />}
+        <div className="app-shell">
+          <Sidebar />
+          <div className="main">
+            <TopBar />
+            <div className="content" key={page}>
+              {page === 'home' && <HomePage />}
+              {page === 'instances' && <InstancesPage />}
+              {page === 'mods' && <ModsPage />}
+              {page === 'settings' && <SettingsPage />}
+            </div>
           </div>
         </div>
+
+        {ui.createInstanceOpen && <CreateInstanceModal />}
+        {ui.instanceDetailId && <InstanceDetailModal instanceId={ui.instanceDetailId} />}
+        {ui.modDetail && (
+          <ModDetailModal source={ui.modDetail.source} id={ui.modDetail.id} />
+        )}
+
+        <TaskDrawer />
+        <Toasts />
       </div>
+    )
+  }
 
-      {ui.createInstanceOpen && <CreateInstanceModal />}
-      {ui.instanceDetailId && <InstanceDetailModal instanceId={ui.instanceDetailId} />}
-      {ui.modDetail && (
-        <ModDetailModal source={ui.modDetail.source} id={ui.modDetail.id} />
-      )}
-
-      <TaskDrawer />
-      <Toasts />
-    </div>
+  return (
+    <>
+      <BackgroundMusic />
+      {content}
+    </>
   )
 }

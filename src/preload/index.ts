@@ -110,6 +110,14 @@ const api: WindowApi = {
     return () => ipcRenderer.removeListener('auth:state', listener)
   },
 
+  getUserAudioPlaying: () =>
+    ipcRenderer.invoke('audio:user-playing') as Promise<boolean>,
+  onUserAudioPlaying: (cb) => {
+    const listener = (_event: Electron.IpcRendererEvent, playing: boolean): void => cb(playing)
+    ipcRenderer.on('audio:user-playing', listener)
+    return () => ipcRenderer.removeListener('audio:user-playing', listener)
+  },
+
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:maximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),

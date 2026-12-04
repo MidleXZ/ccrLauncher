@@ -281,6 +281,9 @@ export interface WindowApi {
   signOutMicrosoft(): Promise<BootstrapData>
   onAuthState(cb: (state: AuthState) => void): () => void
 
+  getUserAudioPlaying(): Promise<boolean>
+  onUserAudioPlaying(cb: (playing: boolean) => void): () => void
+
   minimizeWindow(): void
   toggleMaximizeWindow(): void
   closeWindow(): void

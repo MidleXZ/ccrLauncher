@@ -18,6 +18,7 @@ import { ModsService } from './services/mods'
 import { ModrinthService } from './services/modrinth'
 import { MinecraftAuthService } from './services/minecraft-auth'
 import { MojangService } from './services/mojang'
+import { SystemAudioService } from './services/system-audio'
 import { tasks } from './services/tasks'
 
 const ACCENTS = ['#a78bfa', '#34d399', '#22d3ee', '#fbbf24', '#fb7185', '#f472b6', '#60a5fa']
@@ -37,6 +38,7 @@ export interface Services {
   mods: ModsService
   launcher: LauncherService
   auth: MinecraftAuthService
+  systemAudio: SystemAudioService
 }
 
 export function createServices(): Services {
@@ -48,11 +50,15 @@ export function createServices(): Services {
   const mods = new ModsService(config, modrinth, curseforge)
   const auth = new MinecraftAuthService(config)
   const launcher = new LauncherService(config, mojang, loaders, auth)
-  return { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth }
+  const systemAudio = new SystemAudioService(() => [
+    process.pid,
+    ...BrowserWindow.getAllWindows().map((window) => window.webContents.getOSProcessId())
+  ])
+  return { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth, systemAudio }
 }
 
 export function registerIpc(services: Services): void {
-  const { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth } = services
+  const { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth, systemAudio } = services
 
   const notifyConfig = (): void => {
     broadcast('config:changed', config.get())
@@ -105,6 +111,9 @@ export function registerIpc(services: Services): void {
     notifyConfig()
     return bootstrap()
   })
+  ipcMain.handle('audio:user-playing', () => systemAudio.isUserPlaying())
+  systemAudio.start((playing) => broadcast('audio:user-playing', playing))
+
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
     electron: process.versions.electron,
