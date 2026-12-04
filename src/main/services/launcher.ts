@@ -74,19 +74,14 @@ export class LauncherService {
       const required =
         Number(versionJson?.javaVersion?.majorVersion) || requiredJavaMajor(instance.gameVersion)
       const requestedJava = instance.javaPath || settings.javaPath
-      let javaInfo = await detectJava(requestedJava, required)
-      if (
-        !requestedJava &&
-        (!javaInfo.found || (javaInfo.major && javaInfo.major < required))
-      ) {
-        this.pushLog('launcher', `Java ${required}+ was not found. Installing it automatically.`)
+      if (!requestedJava) {
         try {
           await this.javaInstaller.installJava(required)
-          javaInfo = await detectJava(undefined, required)
         } catch (error) {
           this.pushLog('stderr', `Automatic Java install failed: ${errorText(error)}`)
         }
       }
+      let javaInfo = await detectJava(requestedJava, required)
       if (!javaInfo.found) {
         throw new Error(
           `Minecraft ${instance.gameVersion} needs Java ${required}+. Install Java ${required} or newer, then select it in Settings.`
@@ -104,6 +99,12 @@ export class LauncherService {
       const globalJvmArgs = splitArgs(settings.jvmArgs ?? '')
       const instanceJvmArgs = splitArgs(instance.jvmArgs ?? '')
       const customArgs = [...globalJvmArgs, ...instanceJvmArgs]
+      if (process.platform === 'darwin') {
+        const [versionMajor] = instance.gameVersion.split('.').map(Number)
+        if (versionMajor >= 26 && !customArgs.includes('-XstartOnFirstThread')) {
+          customArgs.push('-XstartOnFirstThread')
+        }
+      }
       if (customArgs.length) {
         this.pushLog('launcher', `JVM arguments: ${customArgs.join(' ')}`)
       }
