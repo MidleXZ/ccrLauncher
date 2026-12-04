@@ -75,6 +75,10 @@
   -webkit-backdrop-filter: blur(26px) saturate(150%);
 }
 
+.drawer {
+  position: fixed;
+}
+
 .topbar {
   height: 62px;
   margin: 14px 14px 12px 0;
