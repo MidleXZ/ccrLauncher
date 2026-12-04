@@ -23,8 +23,8 @@ interface SelectProps {
 }
 
 interface PopoverStyle {
-  top?: number
-  bottom?: number
+  top: number | 'auto'
+  bottom: number | 'auto'
   left: number
   width: number
 }
@@ -43,7 +43,12 @@ export default function Select({
 }: SelectProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [style, setStyle] = useState<PopoverStyle>({ left: 0, width: 220, top: 0 })
+  const [style, setStyle] = useState<PopoverStyle>({
+    left: 0,
+    width: 220,
+    top: 0,
+    bottom: 'auto'
+  })
   const triggerRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -67,13 +72,21 @@ export default function Select({
     const openUp = spaceBelow < 300 && rect.top > spaceBelow
     let left = align === 'right' ? rect.right - width : rect.left
     left = Math.max(10, Math.min(left, window.innerWidth - width - 10))
-    setStyle({
-      left,
-      width,
-      ...(openUp
-        ? { bottom: window.innerHeight - rect.top + 6 }
-        : { top: rect.bottom + 6 })
-    })
+    setStyle(
+      openUp
+        ? {
+            left,
+            width,
+            top: 'auto',
+            bottom: window.innerHeight - rect.top + 6
+          }
+        : {
+            left,
+            width,
+            top: rect.bottom + 6,
+            bottom: 'auto'
+          }
+    )
   }, [align])
 
   const toggle = (): void => {
