@@ -405,7 +405,7 @@ export default function SettingsPage(): React.JSX.Element {
 
           <div className="settings-foot-row">
             <span className="faint" style={{ fontSize: 9.5 }}>
-              Scans the path, JAVA_HOME and common install locations.
+              Scans the path, JAVA_HOME, common install locations, and managed Java 8/16/17/21/25 runtimes.
             </span>
             {settings?.javaPath ? (
               <button className="text-link" onClick={() => void useAutomaticJava()}>

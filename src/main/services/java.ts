@@ -1,7 +1,79 @@
 import { execFile } from 'child_process'
-import { existsSync, readdirSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { JavaInfo } from '../../shared/types'
+
+let managedRuntimeRoot = ''
+
+export function setManagedJavaRoot(root: string): void {
+  managedRuntimeRoot = root
+}
+
+interface ManagedManifest {
+  [feature: string]: string
+}
+
+function manifestPath(): string {
+  return join(managedRuntimeRoot, 'manifest.json')
+}
+
+function readManagedManifest(): ManagedManifest {
+  if (!managedRuntimeRoot) return {}
+  try {
+    return existsSync(manifestPath())
+      ? (JSON.parse(readFileSync(manifestPath(), 'utf8')) as ManagedManifest)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+export function getManagedJava(feature: number): string | null {
+  const javaPath = readManagedManifest()[String(feature)]
+  return javaPath && existsSync(javaPath) ? javaPath : null
+}
+
+export function recordManagedJava(feature: number, javaPath: string): void {
+  if (!managedRuntimeRoot) return
+  const manifest = readManagedManifest()
+  manifest[String(feature)] = javaPath
+  writeFileSync(manifestPath(), JSON.stringify(manifest, null, 2))
+}
+
+export function findJavaIn(directory: string, depth = 0): string | null {
+  if (depth > 4 || !existsSync(directory)) return null
+  const executable = process.platform === 'win32' ? 'java.exe' : 'java'
+  const direct = join(directory, 'bin', executable)
+  if (existsSync(direct)) return direct
+  try {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const found = findJavaIn(join(directory, entry.name), depth + 1)
+      if (found) return found
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
+export function managedJavaCandidates(): string[] {
+  if (!managedRuntimeRoot || !existsSync(managedRuntimeRoot)) return []
+  const candidates = new Set<string>()
+  for (const javaPath of Object.values(readManagedManifest())) {
+    if (existsSync(javaPath)) candidates.add(javaPath)
+  }
+  try {
+    for (const entry of readdirSync(managedRuntimeRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('jdk-')) continue
+      const found = findJavaIn(join(managedRuntimeRoot, entry.name))
+      if (found) candidates.add(found)
+    }
+  } catch {
+    /* ignore */
+  }
+  return [...candidates]
+}
 
 const JAVA_PATTERNS = [
   '/usr/lib/jvm/*/bin/java',
@@ -64,6 +136,7 @@ export function javaCandidates(explicit?: string): string[] {
   } else {
     for (const pattern of JAVA_PATTERNS) candidates.push(...expandCandidate(pattern))
   }
+  candidates.push(...managedJavaCandidates())
   candidates.push('java')
   return [...new Set(candidates)]
 }
@@ -87,7 +160,7 @@ function parseVersion(output: string): { version?: string; vendor?: string; majo
   return { version, vendor, major }
 }
 
-function probe(path: string, timeout = 6000): Promise<JavaInfo> {
+export async function probeJava(path: string, timeout = 6000): Promise<JavaInfo> {
   return new Promise((resolve) => {
     execFile(path, ['-version'], { timeout }, (error, _stdout, stderr) => {
       if (error && !stderr) {
@@ -104,7 +177,7 @@ export async function detectJava(explicit?: string, minMajor?: number): Promise<
   // An explicitly selected runtime is always respected, even if it turns out
   // to be too old. The launcher can then report exactly which Java was used.
   if (explicit) {
-    const info = await probe(explicit)
+    const info = await probeJava(explicit)
     if (info.found) return info
   }
 
@@ -112,7 +185,7 @@ export async function detectJava(explicit?: string, minMajor?: number): Promise<
   const found: JavaInfo[] = []
   for (const candidate of candidates) {
     if (candidate !== 'java' && !existsSync(candidate)) continue
-    const info = await probe(candidate)
+    const info = await probeJava(candidate)
     if (info.found) found.push(info)
   }
   if (!found.length) return { path: explicit || 'java', found: false }

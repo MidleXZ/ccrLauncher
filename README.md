@@ -23,6 +23,8 @@ Modrinth or CurseForge with one click.
   own short sounds.
 - **Launch controls** — global JVM arguments and an optional wrapper command apply to every instance,
   with per-instance arguments added afterward.
+- **Auto Java setup** — if no JDK is installed, CCR downloads Temurin 25/21/17/16/8 and selects the
+  right runtime for each Minecraft version.
 - **Launch pipeline** — Java detection, memory controls, live download progress, game console and
   play-time tracking.
 - **Microsoft profile** — online accounts show their current Minecraft skin in the launcher; offline
@@ -34,6 +36,7 @@ Modrinth or CurseForge with one click.
 - Node.js 20+ (Node 22 recommended)
 - Java 21+ for Minecraft 1.21.x, and Java 25+ for Minecraft 26.x (the launcher detects installed
   runtimes and picks one that satisfies the game version)
+- Java runtimes are provided automatically when none are installed (Temurin 25, 21, 17, 16 and 8).
 - Linux, Windows or macOS
 
 ## Quick start

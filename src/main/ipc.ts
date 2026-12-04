@@ -11,7 +11,8 @@ import type {
 } from '../shared/types'
 import { ConfigStore } from './config'
 import { CurseforgeService } from './services/curseforge'
-import { detectJava } from './services/java'
+import { detectJava, setManagedJavaRoot } from './services/java'
+import { JavaInstallService, MANAGED_JAVA_FEATURES } from './services/java-install'
 import { LoaderService } from './services/loaders'
 import { LauncherService } from './services/launcher'
 import { ModsService } from './services/mods'
@@ -39,6 +40,7 @@ export interface Services {
   launcher: LauncherService
   auth: MinecraftAuthService
   systemAudio: SystemAudioService
+  javaInstaller: JavaInstallService
 }
 
 export function createServices(): Services {
@@ -49,16 +51,22 @@ export function createServices(): Services {
   const curseforge = new CurseforgeService(() => config.get().settings.curseforgeKey)
   const mods = new ModsService(config, modrinth, curseforge)
   const auth = new MinecraftAuthService(config)
-  const launcher = new LauncherService(config, mojang, loaders, auth)
+  const runtimeRoot = join(config.userData, 'runtimes')
+  setManagedJavaRoot(runtimeRoot)
+  const javaInstaller = new JavaInstallService(runtimeRoot)
+  const launcher = new LauncherService(config, mojang, loaders, auth, javaInstaller)
   const systemAudio = new SystemAudioService(() => [
     process.pid,
     ...BrowserWindow.getAllWindows().map((window) => window.webContents.getOSProcessId())
   ])
-  return { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth, systemAudio }
+  void detectJava().then((info) => {
+    if (!info.found) void javaInstaller.installAll(MANAGED_JAVA_FEATURES).catch(() => undefined)
+  })
+  return { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth, systemAudio, javaInstaller }
 }
 
 export function registerIpc(services: Services): void {
-  const { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth, systemAudio } = services
+  const { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth, systemAudio, javaInstaller } = services
 
   const notifyConfig = (): void => {
     broadcast('config:changed', config.get())
@@ -112,6 +120,7 @@ export function registerIpc(services: Services): void {
     return bootstrap()
   })
   ipcMain.handle('audio:user-playing', () => systemAudio.isUserPlaying())
+  ipcMain.handle('java:install', (_event, feature: number) => javaInstaller.installJava(Number(feature)))
   systemAudio.start((playing) => broadcast('audio:user-playing', playing))
 
   ipcMain.handle('app:info', () => ({

@@ -283,6 +283,7 @@ export interface WindowApi {
 
   getUserAudioPlaying(): Promise<boolean>
   onUserAudioPlaying(cb: (playing: boolean) => void): () => void
+  installJava(feature: number): Promise<string>
 
   minimizeWindow(): void
   toggleMaximizeWindow(): void

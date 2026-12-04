@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto'
 import type { Instance, LaunchState, LogLine, Profile } from '../../shared/types'
 import type { ConfigStore } from '../config'
 import { detectJava, requiredJavaMajor } from './java'
+import type { JavaInstallService } from './java-install'
 import { LoaderService } from './loaders'
 import type { MojangService } from './mojang'
 import { tasks } from './tasks'
@@ -33,7 +34,8 @@ export class LauncherService {
     private config: ConfigStore,
     private mojang: MojangService,
     private loaders: LoaderService,
-    private auth: MinecraftAuthService
+    private auth: MinecraftAuthService,
+    private javaInstaller: JavaInstallService
   ) {}
 
   getState(): LaunchState {
@@ -71,7 +73,20 @@ export class LauncherService {
       const versionJson = await this.mojang.getVersionJson(instance.gameVersion).catch(() => null)
       const required =
         Number(versionJson?.javaVersion?.majorVersion) || requiredJavaMajor(instance.gameVersion)
-      const javaInfo = await detectJava(instance.javaPath || settings.javaPath, required)
+      const requestedJava = instance.javaPath || settings.javaPath
+      let javaInfo = await detectJava(requestedJava, required)
+      if (
+        !requestedJava &&
+        (!javaInfo.found || (javaInfo.major && javaInfo.major < required))
+      ) {
+        this.pushLog('launcher', `Java ${required}+ was not found. Installing it automatically.`)
+        try {
+          await this.javaInstaller.installJava(required)
+          javaInfo = await detectJava(undefined, required)
+        } catch (error) {
+          this.pushLog('stderr', `Automatic Java install failed: ${errorText(error)}`)
+        }
+      }
       if (!javaInfo.found) {
         throw new Error(
           `Minecraft ${instance.gameVersion} needs Java ${required}+. Install Java ${required} or newer, then select it in Settings.`
@@ -353,6 +368,10 @@ export class LauncherService {
       if (!win.isDestroyed()) win.webContents.send('launch:state', state)
     }
   }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function splitArgs(input: string): string[] {

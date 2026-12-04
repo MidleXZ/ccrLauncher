@@ -118,6 +118,8 @@ const api: WindowApi = {
     return () => ipcRenderer.removeListener('audio:user-playing', listener)
   },
 
+  installJava: (feature) => ipcRenderer.invoke('java:install', feature) as Promise<string>,
+
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:maximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
