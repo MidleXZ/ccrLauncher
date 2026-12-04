@@ -7,7 +7,6 @@ import {
   Cuboid,
   Flame,
   Layers,
-  Loader2,
   Sparkles,
   TriangleAlert,
   Wand2,
@@ -20,6 +19,7 @@ import { variantImageFor } from '../lib/covers'
 import { ONECLIENT_MODS } from '../lib/oneclient'
 import Modal from './Modal'
 import Select from './Select'
+import LoadingIcon from './LoadingIcon'
 
 type StepId = 'game' | 'tuning' | 'oneclient' | 'review'
 
@@ -254,7 +254,7 @@ export default function CreateInstanceModal(): React.JSX.Element | null {
           )}
           {isLast ? (
             <button className="btn btn-primary" onClick={submit} disabled={submitting}>
-              {submitting ? <Loader2 className="spin" /> : <Sparkles />}
+              {submitting ? <LoadingIcon /> : <Sparkles />}
               Create instance
             </button>
           ) : (

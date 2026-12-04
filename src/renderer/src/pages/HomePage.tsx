@@ -6,7 +6,6 @@ import {
   Clock,
   FolderOpen,
   KeyRound,
-  Loader2,
   MessageCircle,
   Package,
   Play,
@@ -29,6 +28,7 @@ import {
 } from '../lib/format'
 import MinecraftAvatar from '../components/MinecraftAvatar'
 import LoaderBadge from '../components/LoaderBadge'
+import LoadingIcon from '../components/LoadingIcon'
 
 export default function HomePage(): React.JSX.Element {
   const active = useActiveInstance()
@@ -206,7 +206,7 @@ export default function HomePage(): React.JSX.Element {
                 </button>
               ) : (
                 <button className="btn-play" onClick={start} disabled={busy} data-sound="launch">
-                  {busy ? <Loader2 className="spin" /> : <Play />}
+                  {busy ? <LoadingIcon /> : <Play />}
                   {busy ? 'Preparing…' : 'Play now'}
                 </button>
               )}
@@ -294,7 +294,7 @@ export default function HomePage(): React.JSX.Element {
               aria-label={running ? 'Stop instance' : 'Play instance'}
               title={running ? 'Stop instance' : 'Play instance'}
             >
-              {busy ? <Loader2 className="spin" /> : running ? <Square /> : <Play />}
+              {busy ? <LoadingIcon /> : running ? <Square /> : <Play />}
             </button>
           </div>
         </aside>

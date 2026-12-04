@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Copy, ExternalLink, Loader2, RotateCcw, TriangleAlert } from 'lucide-react'
+import { Copy, ExternalLink, RotateCcw, TriangleAlert } from 'lucide-react'
 import { useStore } from '../store'
+import LoadingIcon from './LoadingIcon'
 
 export default function MicrosoftSignIn({
   onBack,
@@ -62,13 +63,13 @@ export default function MicrosoftSignIn({
               <ExternalLink /> Open Microsoft page
             </button>
             <span className="faint ms-signin-wait">
-              <Loader2 className="spin" /> Waiting for approval…
+              <LoadingIcon /> Waiting for approval…
             </span>
           </div>
         </>
       ) : authState.status === 'waiting' ? (
         <div className="ms-signin-waiting">
-          <Loader2 className="spin" /> {authState.message ?? 'Requesting a device code…'}
+          <LoadingIcon /> {authState.message ?? 'Requesting a device code…'}
         </div>
       ) : authState.status === 'error' || authState.status === 'cancelled' ? (
         <>
@@ -84,7 +85,7 @@ export default function MicrosoftSignIn({
         </>
       ) : (
         <div className="ms-signin-waiting">
-          <Loader2 className="spin" /> Requesting a Microsoft device code…
+          <LoadingIcon /> Requesting a Microsoft device code…
         </div>
       )}
 

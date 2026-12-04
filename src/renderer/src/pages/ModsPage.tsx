@@ -10,7 +10,6 @@ import {
   Globe,
   Heart,
   KeyRound,
-  Loader2,
   Package,
   Play,
   Plus,
@@ -37,6 +36,7 @@ import { coverFor } from '../lib/covers'
 import { playLaunchSound } from '../lib/sounds'
 import LoaderBadge from '../components/LoaderBadge'
 import Select from '../components/Select'
+import LoadingIcon from '../components/LoadingIcon'
 
 type Tab = 'browse' | 'installed'
 type Source = 'modrinth' | 'curseforge'
@@ -529,7 +529,7 @@ export default function ModsPage(): React.JSX.Element {
                                     title={vanilla ? 'Create a modded instance first' : 'Install latest version'}
                                   >
                                     {installingId === key ? (
-                                      <Loader2 className="spin" />
+                                      <LoadingIcon />
                                     ) : (
                                       <DownloadCloud />
                                     )}
@@ -561,7 +561,7 @@ export default function ModsPage(): React.JSX.Element {
                   {!loading && results.length > 0 && results.length < total && (
                     <div className="mod-load-more">
                       <button className="btn" onClick={loadMore} disabled={loadingMore}>
-                        {loadingMore ? <Loader2 className="spin" /> : <Plus />}
+                        {loadingMore ? <LoadingIcon /> : <Plus />}
                         Load more
                       </button>
                     </div>
@@ -704,7 +704,7 @@ export default function ModsPage(): React.JSX.Element {
                 disabled={busy}
                 data-sound={running ? undefined : 'launch'}
               >
-                {busy ? <Loader2 className="spin" /> : running ? <CheckCircle2 /> : <Play />}
+                {busy ? <LoadingIcon /> : running ? <CheckCircle2 /> : <Play />}
                 {running ? 'Game is running' : busy ? 'Starting…' : 'Play instance'}
               </button>
               <button className="btn" onClick={() => openDetail(active.id)}>

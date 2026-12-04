@@ -11,7 +11,6 @@ import {
   Info,
   KeyRound,
   LogOut,
-  Loader2,
   MemoryStick,
   Palette,
   RefreshCw,
@@ -27,6 +26,7 @@ import { useStore } from '../store'
 import { errorText } from '../lib/format'
 import MinecraftAvatar from '../components/MinecraftAvatar'
 import MicrosoftSignIn from '../components/MicrosoftSignIn'
+import LoadingIcon from '../components/LoadingIcon'
 
 const ACCENTS: { value: AccentName; label: string; color: string }[] = [
   { value: 'violet', label: 'Violet', color: '#a78bfa' },
@@ -397,7 +397,7 @@ export default function SettingsPage(): React.JSX.Element {
                 onChange={(event) => setJavaPath(event.target.value)}
               />
               <button className="btn" onClick={() => void detect()} disabled={detectingJava}>
-                {detectingJava ? <Loader2 className="spin" /> : <RefreshCw />}
+                {detectingJava ? <LoadingIcon /> : <RefreshCw />}
                 Detect
               </button>
             </div>
@@ -758,7 +758,7 @@ export default function SettingsPage(): React.JSX.Element {
                 onClick={() => void saveKey()}
                 disabled={!cfKey.trim() || testingKey}
               >
-                {testingKey ? <Loader2 className="spin" /> : <KeyRound />}
+                {testingKey ? <LoadingIcon /> : <KeyRound />}
                 {testingKey ? 'Checking…' : connected ? 'Update key' : 'Connect'}
               </button>
             </div>

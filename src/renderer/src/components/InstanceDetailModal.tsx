@@ -6,7 +6,6 @@ import {
   Copy,
   FolderOpen,
   HardDrive,
-  Loader2,
   MemoryStick,
   Package,
   Play,
@@ -22,6 +21,7 @@ import { formatPlaytime, loaderLabel, plural, timeAgo, errorText } from '../lib/
 import { playLaunchSound } from '../lib/sounds'
 import LoaderBadge from './LoaderBadge'
 import Modal from './Modal'
+import LoadingIcon from './LoadingIcon'
 
 type DetailTab = 'overview' | 'settings' | 'mods'
 
@@ -148,7 +148,7 @@ export default function InstanceDetailModal({ instanceId }: { instanceId: string
               disabled={busy}
               data-sound={running ? undefined : 'launch'}
             >
-              {busy ? <Loader2 className="spin" /> : running ? <Square /> : <Play />}
+              {busy ? <LoadingIcon /> : running ? <Square /> : <Play />}
               {running ? 'Stop' : busy ? 'Starting…' : 'Play'}
             </button>
             <button
@@ -418,7 +418,7 @@ export default function InstanceDetailModal({ instanceId }: { instanceId: string
                 {formatPlaytime(instance.playTimeMs)}
               </span>
               <button className="btn btn-primary" onClick={save} disabled={saving}>
-                {saving ? <Loader2 className="spin" /> : <Save />} Save changes
+                {saving ? <LoadingIcon /> : <Save />} Save changes
               </button>
             </div>
 

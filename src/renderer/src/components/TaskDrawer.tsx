@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   CircleStop,
   DownloadCloud,
-  Loader2,
   Package,
   Play,
   Square,
@@ -12,6 +11,7 @@ import {
   X
 } from 'lucide-react'
 import { useStore } from '../store'
+import LoadingIcon from './LoadingIcon'
 
 type Tab = 'tasks' | 'console'
 
@@ -100,7 +100,7 @@ export default function TaskDrawer(): React.JSX.Element | null {
                   <div
                     className={`task-icon ${task.status === 'active' ? 'active' : task.status === 'done' ? 'done' : task.status === 'error' ? 'error' : ''}`}
                   >
-                    {task.status === 'active' && <Loader2 className="spin" />}
+                    {task.status === 'active' && <LoadingIcon />}
                     {task.status === 'done' && <CheckCircle2 />}
                     {task.status === 'error' && <AlertCircle />}
                     {task.status === 'cancelled' && <CircleStop />}

@@ -6,7 +6,6 @@ import {
   Download,
   ExternalLink,
   Heart,
-  Loader2,
   Package,
   RefreshCw,
   ShieldCheck,
@@ -21,6 +20,7 @@ import { errorText, formatNumber, stripMarkdown, timeAgo } from '../lib/format'
 import LoaderBadge from './LoaderBadge'
 import Modal from './Modal'
 import Select from './Select'
+import LoadingIcon from './LoadingIcon'
 
 export default function ModDetailModal({
   source,
@@ -142,7 +142,7 @@ export default function ModDetailModal({
           <div className="skeleton" style={{ height: 13, marginTop: 9, width: '86%' }} />
           <div className="skeleton" style={{ height: 13, marginTop: 9, width: '74%' }} />
           <p className="faint" style={{ fontSize: 10, marginTop: 26, display: 'flex', gap: 7 }}>
-            <Loader2 className="spin" style={{ width: 13, height: 13 }} /> Fetching project details from{' '}
+            <LoadingIcon size={13} /> Fetching project details from{' '}
             {source === 'modrinth' ? 'Modrinth' : 'CurseForge'}…
           </p>
         </div>
@@ -353,7 +353,7 @@ export default function ModDetailModal({
                     disabled={installing || uninstalling}
                   >
                     {installing ? (
-                      <Loader2 className="spin" />
+                      <LoadingIcon />
                     ) : installedRecord ? (
                       <RefreshCw />
                     ) : (
@@ -378,7 +378,7 @@ export default function ModDetailModal({
                           onClick={() => void uninstall()}
                           disabled={uninstalling}
                         >
-                          {uninstalling ? <Loader2 className="spin" /> : <Trash2 />}
+                          {uninstalling ? <LoadingIcon /> : <Trash2 />}
                           Confirm
                         </button>
                       </div>

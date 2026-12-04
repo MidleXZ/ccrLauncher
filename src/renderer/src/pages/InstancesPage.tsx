@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import {
   Clock,
   Layers,
-  Loader2,
   MoreHorizontal,
   Package,
   Play,
@@ -18,6 +17,7 @@ import { plural, timeAgo } from '../lib/format'
 import { playLaunchSound } from '../lib/sounds'
 import LoaderBadge from '../components/LoaderBadge'
 import Select from '../components/Select'
+import LoadingIcon from '../components/LoadingIcon'
 
 type Filter = 'all' | LoaderKind
 type Sort = 'recent' | 'name' | 'created'
@@ -204,7 +204,7 @@ export default function InstancesPage(): React.JSX.Element {
                     aria-label={running ? 'Stop instance' : 'Play instance'}
                     title={running ? 'Stop instance' : 'Play instance'}
                   >
-                    {busy ? <Loader2 className="spin" /> : running ? <Square /> : <Play />}
+                    {busy ? <LoadingIcon /> : running ? <Square /> : <Play />}
                   </button>
                 </div>
                 <div className="instance-body">

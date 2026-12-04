@@ -174,7 +174,7 @@ export default function BackgroundMusic(): null {
     const audios = [new Audio(musicSrc), new Audio(musicSrc)]
     for (const audio of audios) {
       audio.preload = 'auto'
-      audio.loop = false
+      audio.loop = true
       audio.volume = 0
       audio.addEventListener('timeupdate', onTimeUpdate)
     }
