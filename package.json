@@ -70,9 +70,9 @@
     },
     "mac": {
       "target": [
-        "dmg",
-        "zip",
-        "pkg"
+        { "target": "dmg", "arch": "universal" },
+        { "target": "zip", "arch": "universal" },
+        { "target": "pkg", "arch": "universal" }
       ],
       "category": "public.app-category.games"
     }
