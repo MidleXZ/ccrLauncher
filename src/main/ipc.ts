@@ -322,6 +322,8 @@ export function registerIpc(services: Services): void {
       'memoryMaxMb',
       'gameRoot',
       'accent',
+      'jvmArgs',
+      'wrapperCommand',
       'curseforgeKey',
       'showSnapshots',
       'closeLauncherOnPlay'

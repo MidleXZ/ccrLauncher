@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   UserRound
 } from 'lucide-react'
 import type { AccentName, JavaInfo } from '../../../shared/types'
@@ -79,6 +80,8 @@ export default function SettingsPage(): React.JSX.Element {
   const [detectingJava, setDetectingJava] = useState(false)
   const [minMb, setMinMb] = useState(settings?.memoryMinMb ?? 1024)
   const [maxMb, setMaxMb] = useState(settings?.memoryMaxMb ?? 4096)
+  const [jvmArgs, setJvmArgs] = useState(settings?.jvmArgs ?? '')
+  const [wrapperCommand, setWrapperCommand] = useState(settings?.wrapperCommand ?? '')
   const [cfKey, setCfKey] = useState(settings?.curseforgeKey ?? '')
   const [showKey, setShowKey] = useState(false)
   const [testingKey, setTestingKey] = useState(false)
@@ -97,6 +100,11 @@ export default function SettingsPage(): React.JSX.Element {
     if (settings?.memoryMinMb !== undefined) setMinMb(settings.memoryMinMb)
     if (settings?.memoryMaxMb !== undefined) setMaxMb(settings.memoryMaxMb)
   }, [settings?.memoryMinMb, settings?.memoryMaxMb])
+
+  useEffect(() => {
+    if (settings?.jvmArgs !== undefined) setJvmArgs(settings.jvmArgs)
+    if (settings?.wrapperCommand !== undefined) setWrapperCommand(settings.wrapperCommand)
+  }, [settings?.jvmArgs, settings?.wrapperCommand])
 
   useEffect(() => {
     if (settings?.curseforgeKey !== undefined) setCfKey(settings.curseforgeKey)
@@ -118,6 +126,8 @@ export default function SettingsPage(): React.JSX.Element {
   const connected = !!settings?.curseforgeKey?.trim()
   const accent = settings?.accent ?? 'violet'
   const accentLabel = ACCENTS.find((item) => item.value === accent)?.label ?? 'Violet'
+  const launchOptionsDirty =
+    jvmArgs !== (settings?.jvmArgs ?? '') || wrapperCommand !== (settings?.wrapperCommand ?? '')
 
   const memoryWarning = useMemo(() => {
     if (maxMb <= minMb) return 'Maximum memory must be larger than the minimum.'
@@ -176,6 +186,11 @@ export default function SettingsPage(): React.JSX.Element {
     setMinMb(low)
     setMaxMb(high)
     await updateSettings({ memoryMinMb: low, memoryMaxMb: high })
+  }
+
+  const saveLaunchOptions = async (): Promise<void> => {
+    const data = await updateSettings({ jvmArgs, wrapperCommand })
+    if (data) toast('success', 'Launch options saved', 'These apply to every instance.')
   }
 
   const chooseRoot = async (): Promise<void> => {
@@ -470,6 +485,62 @@ export default function SettingsPage(): React.JSX.Element {
               <span className="chip">Default 4 GB</span>
             </div>
           )}
+        </section>
+
+        <section className="settings-card span-2">
+          <div className="settings-card-head">
+            <div className="settings-icon">
+              <Terminal />
+            </div>
+            <div>
+              <h3>Launch options</h3>
+              <p>Extra Java arguments and a wrapper that apply to every instance.</p>
+            </div>
+            <button
+              className="btn btn-sm btn-accent head-action"
+              onClick={() => void saveLaunchOptions()}
+              disabled={!launchOptionsDirty}
+            >
+              <Save /> Save
+            </button>
+          </div>
+
+          <div className="launch-options-grid">
+            <div className="field">
+              <label className="field-label" htmlFor="global-jvm-args">
+                JVM arguments
+                <span className="faint">Applied globally</span>
+              </label>
+              <textarea
+                id="global-jvm-args"
+                className="textarea mono"
+                rows={3}
+                spellCheck={false}
+                value={jvmArgs}
+                placeholder="-XX:+UseG1GC -Dmy.flag=value"
+                onChange={(event) => setJvmArgs(event.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="wrapper-command">
+                Wrapper command
+                <span className="faint">Runs before Java</span>
+              </label>
+              <input
+                id="wrapper-command"
+                className="input mono"
+                value={wrapperCommand}
+                spellCheck={false}
+                placeholder="mangohud"
+                onChange={(event) => setWrapperCommand(event.target.value)}
+              />
+              <div className="faint" style={{ fontSize: 9.5, lineHeight: 1.55, marginTop: 6 }}>
+                Examples: <code>mangohud</code>, <code>gamescope --</code>, <code>nice -n 10</code>.
+                Instance-specific JVM arguments are added after the global ones.
+              </div>
+            </div>
+          </div>
         </section>
 
         <section className="settings-card span-2">

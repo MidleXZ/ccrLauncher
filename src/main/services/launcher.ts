@@ -2,7 +2,7 @@ import { BrowserWindow } from 'electron'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { Client } from 'minecraft-launcher-core'
-import type { ChildProcessWithoutNullStreams } from 'child_process'
+import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import type { Instance, LaunchState, LogLine, Profile } from '../../shared/types'
 import type { ConfigStore } from '../config'
@@ -86,6 +86,16 @@ export class LauncherService {
         'launcher',
         `Using Java ${javaInfo.version ?? ''} (${javaInfo.vendor ?? 'unknown'}) at ${javaInfo.path}`
       )
+      const globalJvmArgs = splitArgs(settings.jvmArgs ?? '')
+      const instanceJvmArgs = splitArgs(instance.jvmArgs ?? '')
+      const customArgs = [...globalJvmArgs, ...instanceJvmArgs]
+      if (customArgs.length) {
+        this.pushLog('launcher', `JVM arguments: ${customArgs.join(' ')}`)
+      }
+      const wrapperParts = splitArgs(settings.wrapperCommand ?? '')
+      if (wrapperParts.length) {
+        this.pushLog('launcher', `Wrapper: ${wrapperParts.join(' ')}`)
+      }
 
       task.detail('Preparing loader')
       const versionId = await this.loaders.ensureLoader(
@@ -138,8 +148,26 @@ export class LauncherService {
           detached: false
         }
       }
-      if (instance.jvmArgs?.trim()) {
-        ;(options as any).customArgs = splitArgs(instance.jvmArgs)
+      if (customArgs.length) {
+        ;(options as any).customArgs = customArgs
+      }
+      if (wrapperParts.length) {
+        const emitter = client as any
+        emitter.startMinecraft = (launchArguments: string[]): ChildProcessWithoutNullStreams => {
+          const child = spawn(
+            wrapperParts[0],
+            [...wrapperParts.slice(1), javaInfo.path, ...launchArguments],
+            {
+              cwd: (options.overrides as any)?.cwd || settings.gameRoot,
+              detached: false
+            }
+          )
+          child.stdout.on('data', (data: Buffer) => emitter.emit('data', data.toString('utf8')))
+          child.stderr.on('data', (data: Buffer) => emitter.emit('data', data.toString('utf8')))
+          child.once('error', (error: Error) => emitter.emit('error', error))
+          child.once('close', (code: number | null) => emitter.emit('close', code))
+          return child
+        }
       }
 
       let lastProgressBucket = -1

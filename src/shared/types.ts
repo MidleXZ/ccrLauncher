@@ -43,6 +43,8 @@ export interface Settings {
   memoryMaxMb: number
   gameRoot: string
   accent: AccentName
+  jvmArgs: string
+  wrapperCommand: string
   curseforgeKey: string
   showSnapshots: boolean
   closeLauncherOnPlay: boolean
@@ -215,6 +217,8 @@ export interface SettingsPatch {
   memoryMaxMb?: number
   gameRoot?: string
   accent?: AccentName
+  jvmArgs?: string
+  wrapperCommand?: string
   curseforgeKey?: string
   showSnapshots?: boolean
   closeLauncherOnPlay?: boolean

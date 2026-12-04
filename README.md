@@ -18,6 +18,8 @@ Modrinth or CurseForge with one click.
   (18 Polyfrost client mods for Fabric) and a review step before creating the instance.
 - **Installed mod manager** — enable, disable, reinstall or remove mods, and import local `.jar`
   files into an instance.
+- **Launch controls** — global JVM arguments and an optional wrapper command apply to every instance,
+  with per-instance arguments added afterward.
 - **Launch pipeline** — Java detection, memory controls, live download progress, game console and
   play-time tracking.
 - **Microsoft profile** — online accounts show their current Minecraft skin in the launcher; offline

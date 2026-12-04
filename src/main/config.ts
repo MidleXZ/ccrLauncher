@@ -27,6 +27,8 @@ export function defaultSettings(): Settings {
     memoryMaxMb: defaultMax,
     gameRoot: '',
     accent: 'violet',
+    jvmArgs: '',
+    wrapperCommand: '',
     curseforgeKey: '',
     showSnapshots: false,
     closeLauncherOnPlay: false
