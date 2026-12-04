@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useStore } from './store'
+import { playButtonTap, playLaunchSound } from './lib/sounds'
 import BackgroundMusic from './components/BackgroundMusic'
 import BackgroundVideo from './components/BackgroundVideo'
 import BrandMark from './components/BrandMark'
@@ -34,6 +35,20 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (accent) document.documentElement.dataset.accent = accent
   }, [accent])
+
+  useEffect(() => {
+    const onClick = (event: MouseEvent): void => {
+      if (event.button !== 0) return
+      const target = event.target
+      if (!(target instanceof Element)) return
+      const button = target.closest('button')
+      if (!button || (button as HTMLButtonElement).disabled) return
+      if (button.dataset.sound === 'launch') playLaunchSound()
+      else playButtonTap()
+    }
+    document.addEventListener('click', onClick)
+    return () => document.removeEventListener('click', onClick)
+  }, [])
 
   let content: React.ReactNode
   if (!config) {

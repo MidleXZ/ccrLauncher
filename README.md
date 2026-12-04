@@ -19,7 +19,8 @@ Modrinth or CurseForge with one click.
 - **Installed mod manager** — enable, disable, reinstall or remove mods, and import local `.jar`
   files into an instance.
 - **Ambient media** — the launcher plays Music/background.mp3 with smooth fades, pauses it while a game
-  runs, and detects other media on Linux MPRIS (ignoring TikTok).
+  runs, and detects other media on Linux MPRIS (ignoring TikTok). Button clicks and launches use their
+  own short sounds.
 - **Launch controls** — global JVM arguments and an optional wrapper command apply to every instance,
   with per-instance arguments added afterward.
 - **Launch pipeline** — Java detection, memory controls, live download progress, game console and

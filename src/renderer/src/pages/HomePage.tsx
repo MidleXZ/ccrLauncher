@@ -197,11 +197,12 @@ export default function HomePage(): React.JSX.Element {
                   className="btn-play"
                   onClick={() => void stopGame()}
                   style={{ filter: 'saturate(.75)' }}
+                  data-sound={undefined}
                 >
                   <Square /> Stop game
                 </button>
               ) : (
-                <button className="btn-play" onClick={start} disabled={busy}>
+                <button className="btn-play" onClick={start} disabled={busy} data-sound="launch">
                   {busy ? <Loader2 className="spin" /> : <Play />}
                   {busy ? 'Preparing…' : 'Play now'}
                 </button>
@@ -286,6 +287,7 @@ export default function HomePage(): React.JSX.Element {
               className="quick-play"
               onClick={running ? () => void stopGame() : quickStart}
               disabled={busy}
+              data-sound={running ? undefined : 'launch'}
               aria-label={running ? 'Stop instance' : 'Play instance'}
               title={running ? 'Stop instance' : 'Play instance'}
             >

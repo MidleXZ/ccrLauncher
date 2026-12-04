@@ -198,6 +198,7 @@ export default function InstancesPage(): React.JSX.Element {
                       void play(instance)
                     }}
                     disabled={busy}
+                    data-sound={running ? undefined : 'launch'}
                     aria-label={running ? 'Stop instance' : 'Play instance'}
                     title={running ? 'Stop instance' : 'Play instance'}
                   >

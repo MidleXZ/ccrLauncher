@@ -139,7 +139,13 @@ export default function InstanceDetailModal({ instanceId }: { instanceId: string
             </p>
           </div>
           <div className="detail-hero-actions">
-            <button className="btn btn-play" style={{ height: 44 }} onClick={play} disabled={busy}>
+            <button
+              className="btn btn-play"
+              style={{ height: 44 }}
+              onClick={play}
+              disabled={busy}
+              data-sound={running ? undefined : 'launch'}
+            >
               {busy ? <Loader2 className="spin" /> : running ? <Square /> : <Play />}
               {running ? 'Stop' : busy ? 'Starting…' : 'Play'}
             </button>
