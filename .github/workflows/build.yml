@@ -23,9 +23,16 @@ jobs:
             os: windows-latest
             target: --win nsis
             artifact: release/*.exe
-          - name: macOS
+          - name: macOS Intel
+            os: macos-15-intel
+            target: --mac --x64
+            artifact: |
+              release/*.dmg
+              release/*.zip
+              release/*.pkg
+          - name: macOS Silicon
             os: macos-latest
-            target: --mac --universal
+            target: --mac --arm64
             artifact: |
               release/*.dmg
               release/*.zip
