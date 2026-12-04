@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Search } from 'lucide-react'
 
@@ -43,7 +43,7 @@ export default function Select({
 }: SelectProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [style, setStyle] = useState<PopoverStyle | null>(null)
+  const [style, setStyle] = useState<PopoverStyle>({ left: 0, width: 220, top: 0 })
   const triggerRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -95,7 +95,7 @@ export default function Select({
     const onMouseDown = (event: MouseEvent): void => {
       if (outside(event.target as Node)) setOpen(false)
     }
-    const onResize = (): void => setOpen(false)
+    const onResize = (): void => position()
     const onScroll = (event: Event): void => {
       if (popoverRef.current?.contains(event.target as Node)) return
       position()
@@ -117,6 +117,10 @@ export default function Select({
       window.removeEventListener('scroll', onScroll, true)
     }
   }, [open, searchable, position])
+
+  useLayoutEffect(() => {
+    if (open) position()
+  }, [open, position])
 
   const choose = (next: string): void => {
     onChange(next)
@@ -150,7 +154,6 @@ export default function Select({
       </button>
 
       {open &&
-        style &&
         createPortal(
           <div ref={popoverRef} className="select-popover" style={{ position: 'fixed', ...style }}>
             {searchable && (
