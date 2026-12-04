@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Search } from 'lucide-react'
 
@@ -58,7 +58,7 @@ export default function Select({
     )
   }, [options, query])
 
-  const position = (): void => {
+  const position = useCallback((): void => {
     const trigger = triggerRef.current
     if (!trigger) return
     const rect = trigger.getBoundingClientRect()
@@ -74,7 +74,7 @@ export default function Select({
         ? { bottom: window.innerHeight - rect.top + 6 }
         : { top: rect.bottom + 6 })
     })
-  }
+  }, [align])
 
   const toggle = (): void => {
     if (disabled) return
@@ -87,26 +87,36 @@ export default function Select({
 
   useEffect(() => {
     if (!open) return
+    const outside = (target: Node): boolean =>
+      !popoverRef.current?.contains(target) && !triggerRef.current?.contains(target)
     const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target as Node
-      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return
-      setOpen(false)
+      if (outside(event.target as Node)) setOpen(false)
+    }
+    const onMouseDown = (event: MouseEvent): void => {
+      if (outside(event.target as Node)) setOpen(false)
     }
     const onResize = (): void => setOpen(false)
     const onScroll = (event: Event): void => {
       if (popoverRef.current?.contains(event.target as Node)) return
-      setOpen(false)
+      position()
     }
     document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('mousedown', onMouseDown)
     window.addEventListener('resize', onResize)
     window.addEventListener('scroll', onScroll, true)
-    if (searchable) setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 30)
+    if (searchable) {
+      window.setTimeout(() => {
+        searchRef.current?.focus({ preventScroll: true })
+        position()
+      }, 30)
+    }
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('mousedown', onMouseDown)
       window.removeEventListener('resize', onResize)
       window.removeEventListener('scroll', onScroll, true)
     }
-  }, [open, searchable])
+  }, [open, searchable, position])
 
   const choose = (next: string): void => {
     onChange(next)

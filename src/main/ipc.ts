@@ -59,9 +59,7 @@ export function createServices(): Services {
     process.pid,
     ...BrowserWindow.getAllWindows().map((window) => window.webContents.getOSProcessId())
   ])
-  void detectJava().then((info) => {
-    if (!info.found) void javaInstaller.installAll(MANAGED_JAVA_FEATURES).catch(() => undefined)
-  })
+  void javaInstaller.installAll(MANAGED_JAVA_FEATURES).catch(() => undefined)
   return { config, mojang, loaders, modrinth, curseforge, mods, launcher, auth, systemAudio, javaInstaller }
 }
 

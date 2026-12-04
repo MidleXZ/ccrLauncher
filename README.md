@@ -36,7 +36,7 @@ Modrinth or CurseForge with one click.
 - Node.js 20+ (Node 22 recommended)
 - Java 21+ for Minecraft 1.21.x, and Java 25+ for Minecraft 26.x (the launcher detects installed
   runtimes and picks one that satisfies the game version)
-- Java runtimes are provided automatically when none are installed (Temurin 25, 21, 17, 16 and 8).
+- CCR keeps Temurin 25, 21, 17, 16 and 8 available automatically and selects the right runtime for each game version.
 - Linux, Windows or macOS
 
 ## Quick start

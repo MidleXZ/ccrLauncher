@@ -986,7 +986,7 @@
 
 .select-popover {
   position: absolute;
-  z-index: 260;
+  z-index: 1000;
   top: calc(100% + 6px);
   left: 0;
   right: 0;
@@ -1030,6 +1030,7 @@
 .select-options {
   overflow-y: auto;
   min-height: 0;
+  overscroll-behavior: contain;
 }
 
 .select-option {
