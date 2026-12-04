@@ -25,8 +25,11 @@ jobs:
             artifact: release/*.exe
           - name: macOS
             os: macos-latest
-            target: --mac pkg
-            artifact: release/*.pkg
+            target: --mac --universal
+            artifact: |
+              release/*.dmg
+              release/*.zip
+              release/*.pkg
           - name: Linux
             os: ubuntu-latest
             target: --linux AppImage
