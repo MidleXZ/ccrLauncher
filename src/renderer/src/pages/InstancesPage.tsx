@@ -15,6 +15,7 @@ import type { Instance, LoaderKind } from '../../../shared/types'
 import { useStore, useActiveInstance } from '../store'
 import { coverFor } from '../lib/covers'
 import { plural, timeAgo } from '../lib/format'
+import { playLaunchSound } from '../lib/sounds'
 import LoaderBadge from '../components/LoaderBadge'
 import Select from '../components/Select'
 
@@ -73,6 +74,7 @@ export default function InstancesPage(): React.JSX.Element {
       await stopGame()
       return
     }
+    playLaunchSound()
     await launchInstance(instance.id)
   }
 

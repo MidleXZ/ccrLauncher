@@ -34,6 +34,7 @@ import {
   timeAgo
 } from '../lib/format'
 import { coverFor } from '../lib/covers'
+import { playLaunchSound } from '../lib/sounds'
 import LoaderBadge from '../components/LoaderBadge'
 import Select from '../components/Select'
 
@@ -694,7 +695,15 @@ export default function ModsPage(): React.JSX.Element {
               <span className="version-tag">{active.gameVersion}</span>
             </div>
             <div className="rail-actions">
-              <button className="btn" onClick={() => void launchInstance(active.id)} disabled={busy}>
+              <button
+                className="btn"
+                onClick={() => {
+                  if (!running) playLaunchSound()
+                  void launchInstance(active.id)
+                }}
+                disabled={busy}
+                data-sound={running ? undefined : 'launch'}
+              >
                 {busy ? <Loader2 className="spin" /> : running ? <CheckCircle2 /> : <Play />}
                 {running ? 'Game is running' : busy ? 'Starting…' : 'Play instance'}
               </button>

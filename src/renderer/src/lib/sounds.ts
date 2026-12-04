@@ -3,24 +3,38 @@ import launchSrc from '../../../../other/launch.mp3'
 
 let lastButtonTap = 0
 let lastLaunch = 0
+let tapIndex = 0
+let launchIndex = 0
 
-/** Plays a short sound without interrupting rapid repeated clicks too aggressively. */
-function play(source: string, volume: number, minGapMs: number, key: 'tap' | 'launch'): void {
-  const now = performance.now()
-  const previous = key === 'tap' ? lastButtonTap : lastLaunch
-  if (now - previous < minGapMs) return
-  if (key === 'tap') lastButtonTap = now
-  else lastLaunch = now
+function makePool(source: string, volume: number): HTMLAudioElement[] {
+  return Array.from({ length: 4 }, () => {
+    const audio = new Audio(source)
+    audio.preload = 'auto'
+    audio.volume = volume
+    return audio
+  })
+}
 
-  const audio = new Audio(source)
-  audio.volume = volume
+const tapPool = makePool(buttonTapSrc, 0.8)
+const launchPool = makePool(launchSrc, 1)
+
+function playFromPool(pool: HTMLAudioElement[], index: number): number {
+  const audio = pool[index % pool.length]
+  audio.currentTime = 0
   void audio.play().catch(() => undefined)
+  return index + 1
 }
 
 export function playButtonTap(): void {
-  play(buttonTapSrc, 0.75, 40, 'tap')
+  const now = performance.now()
+  if (now - lastButtonTap < 35) return
+  lastButtonTap = now
+  tapIndex = playFromPool(tapPool, tapIndex)
 }
 
 export function playLaunchSound(): void {
-  play(launchSrc, 0.9, 120, 'launch')
+  const now = performance.now()
+  if (now - lastLaunch < 100) return
+  lastLaunch = now
+  launchIndex = playFromPool(launchPool, launchIndex)
 }

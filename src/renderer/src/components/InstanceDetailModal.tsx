@@ -19,6 +19,7 @@ import type { Instance } from '../../../shared/types'
 import { useStore } from '../store'
 import { coverFor } from '../lib/covers'
 import { formatPlaytime, loaderLabel, plural, timeAgo, errorText } from '../lib/format'
+import { playLaunchSound } from '../lib/sounds'
 import LoaderBadge from './LoaderBadge'
 import Modal from './Modal'
 
@@ -71,6 +72,7 @@ export default function InstanceDetailModal({ instanceId }: { instanceId: string
       return
     }
     close()
+    playLaunchSound()
     await launchInstance(instance.id)
   }
 

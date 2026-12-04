@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import type { ModResult } from '../../../shared/types'
 import { useActiveInstance, useStore } from '../store'
+import { playLaunchSound } from '../lib/sounds'
 import { coverFor, coverLabel } from '../lib/covers'
 import {
   formatNumber,
@@ -91,11 +92,13 @@ export default function HomePage(): React.JSX.Element {
 
   const start = async (): Promise<void> => {
     if (!active) return
+    playLaunchSound()
     await launchInstance(active.id)
   }
 
   const quickStart = async (): Promise<void> => {
     if (!active || running || busy) return
+    playLaunchSound()
     await launchInstance(active.id)
   }
 

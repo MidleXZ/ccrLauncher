@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useStore } from './store'
-import { playButtonTap, playLaunchSound } from './lib/sounds'
+import { playButtonTap } from './lib/sounds'
 import BackgroundMusic from './components/BackgroundMusic'
 import BackgroundVideo from './components/BackgroundVideo'
 import BrandMark from './components/BrandMark'
@@ -43,8 +43,8 @@ export default function App(): React.JSX.Element {
       if (!(target instanceof Element)) return
       const button = target.closest('button')
       if (!button || (button as HTMLButtonElement).disabled) return
-      if (button.dataset.sound === 'launch') playLaunchSound()
-      else playButtonTap()
+      if (button.dataset.sound === 'launch') return
+      playButtonTap()
     }
     document.addEventListener('click', onClick)
     return () => document.removeEventListener('click', onClick)
