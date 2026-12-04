@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Minus, ShieldCheck, Square, UserRound, X } from 'lucide-react'
 import { useStore } from '../store'
+import BackgroundVideo from '../components/BackgroundVideo'
 import BrandMark from '../components/BrandMark'
 import MicrosoftSignIn from '../components/MicrosoftSignIn'
 
@@ -27,6 +28,8 @@ export default function OnboardingPage(): React.JSX.Element {
 
   return (
     <div className="onboarding">
+      <BackgroundVideo />
+      <div className="background-shade" />
       <div className="onboarding-bar">
         <div className="onboarding-bar-drag" />
         <div className="window-controls">

@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useStore } from './store'
+import BackgroundVideo from './components/BackgroundVideo'
 import BrandMark from './components/BrandMark'
 import Sidebar from './components/Sidebar'
 import TopBar from './components/TopBar'
@@ -36,6 +37,8 @@ export default function App(): React.JSX.Element {
   if (!config) {
     return (
       <div className="splash">
+        <BackgroundVideo />
+        <div className="background-shade" />
         <div className="splash-inner">
           <BrandMark />
           <div className="splash-word">CCR Launcher</div>
@@ -66,6 +69,8 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="app">
+      <BackgroundVideo />
+      <div className="background-shade" />
       <div className="app-ambient" />
       <div className="app-grain" />
 

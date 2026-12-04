@@ -1768,10 +1768,15 @@ html[data-accent='rose'] .hero-badge.featured {
   background: #08080f;
 }
 
+.onboarding .background-shade {
+  background: linear-gradient(180deg, rgba(6, 6, 14, 0.55), rgba(6, 6, 14, 0.74));
+}
+
 .onboarding::before {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
   background:
     radial-gradient(720px 420px at 50% 0%, rgba(var(--accent-rgb), 0.2), transparent 70%),
@@ -1780,7 +1785,7 @@ html[data-accent='rose'] .hero-badge.featured {
 
 .onboarding-bar {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   height: 40px;
   flex-shrink: 0;
   display: flex;
@@ -1804,7 +1809,7 @@ html[data-accent='rose'] .hero-badge.featured {
 
 .onboarding-card {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   width: min(640px, calc(100% - 48px));
   margin: auto;
   padding: 8px 0 40px;
