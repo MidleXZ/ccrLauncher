@@ -19,7 +19,7 @@ import java.util.function.Consumer;
 /** Small line-oriented process bridge around MinecraftAuth's documented Java API. */
 public final class MinecraftAuthBridge {
     private static final Gson GSON = new Gson();
-    private static final String USER_AGENT = "CCRLauncher/0.1.0";
+    private static final String USER_AGENT = "ccrLauncher/0.1.0";
 
     private MinecraftAuthBridge() {}
 

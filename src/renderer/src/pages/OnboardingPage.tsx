@@ -48,7 +48,7 @@ export default function OnboardingPage(): React.JSX.Element {
       <div className="onboarding-card">
         <header className="onboarding-head">
           <BrandMark className="onboarding-brand" />
-          <span className="onboarding-kicker">Welcome to CCR Launcher</span>
+          <span className="onboarding-kicker">Welcome to ccrLauncher</span>
           {onlineAvailable ? (
             <>
               <h1>How do you want to play?</h1>

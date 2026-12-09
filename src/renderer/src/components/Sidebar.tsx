@@ -23,8 +23,8 @@ export default function Sidebar(): React.JSX.Element {
       <button
         className="brand-button"
         onClick={() => setPage('home')}
-        aria-label="CCR Launcher home"
-        title="CCR Launcher"
+        aria-label="ccrLauncher home"
+        title="ccrLauncher"
       >
         <BrandMark />
       </button>

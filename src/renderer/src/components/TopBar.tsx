@@ -29,7 +29,7 @@ export default function TopBar(): React.JSX.Element {
   return (
     <header className="topbar">
       <div className="topbar-title">
-        <span className="eyebrow">CCR Launcher / {meta.subtitle}</span>
+        <span className="eyebrow">ccrLauncher / {meta.subtitle}</span>
         <h1>
           {meta.title}
           {running && (

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CCR Launcher — one-command runner for Linux and macOS.
+# ccrLauncher — one-command runner for Linux and macOS.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -58,9 +58,9 @@ chmod +x \
   node_modules/@esbuild/*/bin/esbuild 2>/dev/null || true
 
 if [ "${1:-}" = "dev" ] || [ "${1:-}" = "--dev" ]; then
-  echo "Starting CCR Launcher in development mode..."
+  echo "Starting ccrLauncher in development mode..."
   exec npm run dev
 fi
 
-echo "Starting CCR Launcher..."
+echo "Starting ccrLauncher..."
 exec npm start

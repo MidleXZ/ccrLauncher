@@ -31,20 +31,20 @@ if not exist "node_modules\electron\dist" (
 if /I "%~1"=="dev" goto :dev
 if /I "%~1"=="--dev" goto :dev
 
-echo Starting CCR Launcher...
+echo Starting ccrLauncher...
 call npm start
 if errorlevel 1 goto :fail
 goto :end
 
 :dev
-echo Starting CCR Launcher in development mode...
+echo Starting ccrLauncher in development mode...
 call npm run dev
 if errorlevel 1 goto :fail
 goto :end
 
 :fail
 echo.
-echo Failed to start CCR Launcher.
+echo Failed to start ccrLauncher.
 pause
 exit /b 1
 

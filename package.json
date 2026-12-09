@@ -1,7 +1,7 @@
 {
   "name": "ccr-launcher",
   "version": "0.1.0",
-  "description": "CCR Launcher — a modern Minecraft launcher with instances, Fabric/Forge/NeoForge/Quilt and one-click mods from Modrinth and CurseForge.",
+  "description": "ccrLauncher — a modern Minecraft launcher with instances, Fabric/Forge/NeoForge/Quilt and one-click mods from Modrinth and CurseForge.",
   "main": "./out/main/index.js",
   "author": {
     "name": "MidleXZ Productions",
@@ -39,7 +39,7 @@
   },
   "build": {
     "appId": "com.midlexz.ccrlauncher",
-    "productName": "CCR Launcher",
+    "productName": "ccrLauncher",
     "directories": {
       "output": "release"
     },

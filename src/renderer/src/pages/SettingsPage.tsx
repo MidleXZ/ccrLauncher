@@ -779,7 +779,7 @@ export default function SettingsPage(): React.JSX.Element {
               <Info />
             </div>
             <div>
-              <h3>About CCR Launcher</h3>
+              <h3>About ccrLauncher</h3>
               <p>Version details and where your data lives.</p>
             </div>
             <span className="chip head-action">v{appVersion || about?.version || '1.0.0'}</span>
@@ -789,7 +789,7 @@ export default function SettingsPage(): React.JSX.Element {
             <div className="about-rows">
               <div className="about-row">
                 <span>Launcher</span>
-                <strong>CCR Launcher</strong>
+                <strong>ccrLauncher</strong>
               </div>
               <div className="about-row">
                 <span>Version</span>

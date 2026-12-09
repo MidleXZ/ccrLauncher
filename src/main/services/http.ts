@@ -4,7 +4,7 @@ import { Readable } from 'stream'
 import { pipeline } from 'stream/promises'
 
 export const USER_AGENT =
-  'CCRLauncher/0.1.0 (Minecraft launcher; +https://github.com/midlexz/ccr-launcher)'
+  'ccrLauncher/0.1.0 (Minecraft launcher; +https://github.com/midlexz/ccr-launcher)'
 
 export class HttpError extends Error {
   status: number

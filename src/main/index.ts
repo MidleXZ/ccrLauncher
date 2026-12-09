@@ -2,7 +2,7 @@ import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'path'
 import { createServices, registerIpc } from './ipc'
 
-app.setName('CCR Launcher')
+app.setName('ccrLauncher')
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -20,7 +20,7 @@ function createWindow(): void {
     show: false,
     frame: false,
     backgroundColor: '#08080d',
-    title: 'CCR Launcher',
+    title: 'ccrLauncher',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

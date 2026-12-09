@@ -58,7 +58,7 @@ export default function App(): React.JSX.Element {
         <div className="background-shade" />
         <div className="splash-inner">
           <BrandMark />
-          <div className="splash-word">CCR Launcher</div>
+          <div className="splash-word">ccrLauncher</div>
           {bootstrapError ? (
             <>
               <div className="splash-sub" style={{ color: 'var(--red)' }}>

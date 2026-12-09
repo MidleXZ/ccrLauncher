@@ -50,7 +50,7 @@ export class MinecraftAuthService {
 
   async startSignIn(emit: (state: AuthState) => void): Promise<void> {
     if (!this.isConfigured()) {
-      emit({ status: 'error', message: 'MinecraftAuth helper is missing. Reinstall CCR Launcher or rebuild its auth helper.' })
+      emit({ status: 'error', message: 'MinecraftAuth helper is missing. Reinstall ccrLauncher or rebuild its auth helper.' })
       return
     }
     if (!safeStorage.isEncryptionAvailable()) {

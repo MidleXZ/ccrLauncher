@@ -1,10 +1,10 @@
-# CCR Launcher
+# ccrLauncher
 
 A modern Minecraft: Java Edition launcher built with Electron, React and TypeScript. CCR keeps every
 world in its own instance, installs Fabric, Quilt, Forge and NeoForge for you, and adds mods from
 Modrinth or CurseForge with one click.
 
-![CCR Launcher](logo/white.png)
+![ccrLauncher](logo/white.png)
 
 ## Features
 
@@ -115,5 +115,5 @@ src/
   configs live under each instance directory.
 - Forge and NeoForge installers are executed with the detected Java runtime and may take longer on
   first launch.
-- CCR Launcher is not affiliated with Mojang, Microsoft, Modrinth or CurseForge.
+- ccrLauncher is not affiliated with Mojang, Microsoft, Modrinth or CurseForge.
 # ccrLauncher
