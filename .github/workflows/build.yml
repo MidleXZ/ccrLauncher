@@ -78,6 +78,18 @@ jobs:
           python -m pip install --user Pillow
           python -c "from PIL import Image; Image.open('logo/white.png').convert('RGBA').save('build/icon.ico', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
 
+      - name: Prepare macOS icon from logo/white.png
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p /tmp/ccr-icon.iconset
+          for size in 16 32 128 256 512; do
+            sips -z $size $size logo/white.png --out /tmp/ccr-icon.iconset/icon_${size}x${size}.png >/dev/null
+            double=$((size * 2))
+            sips -z $double $double logo/white.png --out /tmp/ccr-icon.iconset/icon_${size}x${size}@2x.png >/dev/null
+          done
+          iconutil -c icns /tmp/ccr-icon.iconset -o build/icon.icns
+
       - name: Build authentication helper
         run: npm run auth:build
 

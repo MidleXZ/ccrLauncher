@@ -60,7 +60,7 @@
         "deb"
       ],
       "category": "Game",
-      "icon": "build/icon.png"
+      "icon": "logo/white.png"
     },
     "win": {
       "target": [
@@ -74,7 +74,8 @@
         { "target": "zip", "arch": "universal" },
         { "target": "pkg", "arch": "universal" }
       ],
-      "category": "public.app-category.games"
+      "category": "public.app-category.games",
+      "icon": "build/icon.icns"
     }
   }
 }
