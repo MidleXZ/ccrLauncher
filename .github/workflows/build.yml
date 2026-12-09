@@ -30,7 +30,7 @@ jobs:
               release/*.exe
               release/*.blockmap
           - name: macOS Universal
-            os: macos-latest
+            os: macos-15-intel
             target: --mac --universal
             artifact: |
               release/*.dmg
