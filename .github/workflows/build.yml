@@ -1,9 +1,9 @@
-name: Build
+name: Build installers
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -17,59 +17,82 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ matrix.os }}
+    name: Build ${{ matrix.name }} installer
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            script: dist:linux
-            artifact: linux
-          - os: windows-latest
-            script: dist:win
-            artifact: windows
-          - os: macos-latest
-            script: dist:mac
-            artifact: macos
+          - name: Windows
+            os: windows-latest
+            target: --win nsis
+            artifact: |
+              release/*.exe
+              release/*.blockmap
+          - name: macOS Universal
+            os: macos-latest
+            target: --mac --universal
+            artifact: |
+              release/*.dmg
+              release/*.zip
+              release/*.pkg
+              release/*.blockmap
+          - name: Linux
+            os: ubuntu-latest
+            target: --linux AppImage deb
+            artifact: |
+              release/*.AppImage
+              release/*.deb
+              release/*.blockmap
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Check out source
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Linux AppImage dependency
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfuse2
+
+      - name: Install npm dependencies
         run: npm ci
 
       - name: Type-check
         run: npm run typecheck
 
-      - name: Build app
+      - name: Prepare Windows icon from logo/white.png
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install --user Pillow
+          python -c "from PIL import Image; Image.open('logo/white.png').convert('RGBA').save('build/icon.ico', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+
+      - name: Build authentication helper
+        run: npm run auth:build
+
+      - name: Build application
         run: npm run build
 
-      - name: Package app (${{ matrix.artifact }})
-        run: npm run ${{ matrix.script }}
+      - name: Package installer
+        run: npx electron-builder ${{ matrix.target }} --publish never
 
-      - name: Upload artifacts
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: ccr-launcher-${{ matrix.artifact }}
-          path: |
-            release/*.AppImage
-            release/*.deb
-            release/*.exe
-            release/*.dmg
-            release/*.zip
-            release/*.pkg
-            release/*.blockmap
-            release/latest*.yml
-            release/*.yaml
-          if-no-files-found: warn
+          name: ccr-launcher-${{ matrix.name }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
 
   release:
     name: Publish release
@@ -77,7 +100,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
+      - name: Download all installers
         uses: actions/download-artifact@v4
         with:
           path: artifacts
