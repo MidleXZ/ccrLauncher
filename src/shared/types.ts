@@ -1,5 +1,6 @@
 export type LoaderKind = 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge'
 export type ModSource = 'modrinth' | 'curseforge' | 'local'
+export type ContentType = 'mod' | 'shader' | 'resourcepack' | 'datapack'
 export type AccentName = 'violet' | 'emerald' | 'cyan' | 'amber' | 'rose'
 
 export interface Instance {
@@ -111,6 +112,7 @@ export interface Task {
 
 export interface ModSearchQuery {
   source: 'modrinth' | 'curseforge'
+  contentType?: ContentType
   query?: string
   instanceId?: string
   gameVersion: string
@@ -124,6 +126,7 @@ export interface ModSearchQuery {
 export interface ModResult {
   id: string
   source: 'modrinth' | 'curseforge'
+  contentType?: ContentType
   name: string
   slug: string
   author: string
@@ -176,6 +179,7 @@ export interface InstalledMod {
   fileName: string
   name: string
   source: ModSource
+  contentType?: ContentType
   projectId?: string
   versionId?: string
   versionNumber?: string
@@ -246,18 +250,18 @@ export interface WindowApi {
   duplicateInstance(id: string): Promise<Instance>
   setActiveInstance(id: string): Promise<void>
   openInstanceFolder(id: string): Promise<void>
-  openModsFolder(id: string): Promise<void>
+  openModsFolder(id: string, contentType?: ContentType): Promise<void>
   openFolder(path: string): Promise<void>
 
   searchMods(query: ModSearchQuery): Promise<{ results: ModResult[]; total: number }>
-  featuredMods(gameVersion: string, loader: LoaderKind): Promise<ModResult[]>
-  getModProject(source: 'modrinth' | 'curseforge', id: string, gameVersion: string, loader: LoaderKind): Promise<ModProject>
-  installMod(source: 'modrinth' | 'curseforge', id: string, instanceId: string, versionId?: string): Promise<InstallResult>
+  featuredMods(gameVersion: string, loader: LoaderKind, contentType?: ContentType): Promise<ModResult[]>
+  getModProject(source: 'modrinth' | 'curseforge', id: string, gameVersion: string, loader: LoaderKind, contentType?: ContentType): Promise<ModProject>
+  installMod(source: 'modrinth' | 'curseforge', id: string, instanceId: string, versionId?: string, contentType?: ContentType): Promise<InstallResult>
   installModBundle(projectIds: string[], instanceId: string): Promise<BundleInstallResult>
-  installedMods(instanceId: string): Promise<InstalledMod[]>
-  toggleMod(instanceId: string, modId: string, enabled: boolean): Promise<InstalledMod[]>
-  deleteMod(instanceId: string, modId: string): Promise<InstalledMod[]>
-  importMods(instanceId: string): Promise<InstalledMod[]>
+  installedMods(instanceId: string, contentType?: ContentType): Promise<InstalledMod[]>
+  toggleMod(instanceId: string, modId: string, enabled: boolean, contentType?: ContentType): Promise<InstalledMod[]>
+  deleteMod(instanceId: string, modId: string, contentType?: ContentType): Promise<InstalledMod[]>
+  importMods(instanceId: string, contentType?: ContentType): Promise<InstalledMod[]>
   curseforgeStatus(): Promise<{ connected: boolean; message?: string }>
   testCurseforgeKey(key: string): Promise<{ ok: boolean; message: string }>
 

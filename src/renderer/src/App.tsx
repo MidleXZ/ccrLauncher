@@ -97,7 +97,10 @@ export default function App(): React.JSX.Element {
             <div className="content" key={page}>
               {page === 'home' && <HomePage />}
               {page === 'instances' && <InstancesPage />}
-              {page === 'mods' && <ModsPage />}
+              {page === 'mods' && <ModsPage contentType="mod" />}
+              {page === 'shaders' && <ModsPage contentType="shader" />}
+              {page === 'resourcepacks' && <ModsPage contentType="resourcepack" />}
+              {page === 'datapacks' && <ModsPage contentType="datapack" />}
               {page === 'settings' && <SettingsPage />}
             </div>
           </div>
@@ -106,7 +109,11 @@ export default function App(): React.JSX.Element {
         {ui.createInstanceOpen && <CreateInstanceModal />}
         {ui.instanceDetailId && <InstanceDetailModal instanceId={ui.instanceDetailId} />}
         {ui.modDetail && (
-          <ModDetailModal source={ui.modDetail.source} id={ui.modDetail.id} />
+          <ModDetailModal
+            source={ui.modDetail.source}
+            id={ui.modDetail.id}
+            contentType={ui.modDetail.contentType}
+          />
         )}
 
         <TaskDrawer />

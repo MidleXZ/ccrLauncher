@@ -6,6 +6,9 @@ const PAGE_META: Record<Page, { title: string; subtitle: string }> = {
   home: { title: 'Home', subtitle: 'Your library at a glance' },
   instances: { title: 'Instances', subtitle: 'Worlds, loaders and modpacks' },
   mods: { title: 'Mods', subtitle: 'Discover and install in one click' },
+  shaders: { title: 'Shaders', subtitle: 'Lighting, shadows and atmosphere' },
+  resourcepacks: { title: 'Resource Packs', subtitle: 'Textures, models and sound packs' },
+  datapacks: { title: 'Data Packs', subtitle: 'World generation, recipes and mechanics' },
   settings: { title: 'Settings', subtitle: 'Java, memory and integrations' }
 }
 

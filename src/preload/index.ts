@@ -37,27 +37,28 @@ const api: WindowApi = {
   duplicateInstance: (id) => ipcRenderer.invoke('instances:duplicate', id) as Promise<Instance>,
   setActiveInstance: (id) => ipcRenderer.invoke('instances:set-active', id) as Promise<void>,
   openInstanceFolder: (id) => ipcRenderer.invoke('instances:open-folder', id) as Promise<void>,
-  openModsFolder: (id) => ipcRenderer.invoke('instances:open-mods', id) as Promise<void>,
+  openModsFolder: (id, contentType) =>
+    ipcRenderer.invoke('instances:open-mods', id, contentType) as Promise<void>,
   openFolder: (path) => ipcRenderer.invoke('folders:open', path) as Promise<void>,
 
   searchMods: (query: ModSearchQuery) =>
     ipcRenderer.invoke('mods:search', query) as Promise<{ results: ModResult[]; total: number }>,
-  featuredMods: (gameVersion, loader: LoaderKind) =>
-    ipcRenderer.invoke('mods:featured', gameVersion, loader) as Promise<ModResult[]>,
-  getModProject: (source, id, gameVersion, loader) =>
-    ipcRenderer.invoke('mods:project', source, id, gameVersion, loader) as Promise<ModProject>,
-  installMod: (source, id, instanceId, versionId) =>
-    ipcRenderer.invoke('mods:install', source, id, instanceId, versionId) as Promise<InstallResult>,
+  featuredMods: (gameVersion, loader: LoaderKind, contentType) =>
+    ipcRenderer.invoke('mods:featured', gameVersion, loader, contentType) as Promise<ModResult[]>,
+  getModProject: (source, id, gameVersion, loader, contentType) =>
+    ipcRenderer.invoke('mods:project', source, id, gameVersion, loader, contentType) as Promise<ModProject>,
+  installMod: (source, id, instanceId, versionId, contentType) =>
+    ipcRenderer.invoke('mods:install', source, id, instanceId, versionId, contentType) as Promise<InstallResult>,
   installModBundle: (projectIds, instanceId) =>
     ipcRenderer.invoke('mods:install-bundle', projectIds, instanceId) as Promise<BundleInstallResult>,
-  installedMods: (instanceId) =>
-    ipcRenderer.invoke('mods:installed', instanceId) as Promise<InstalledMod[]>,
-  toggleMod: (instanceId, modId, enabled) =>
-    ipcRenderer.invoke('mods:toggle', instanceId, modId, enabled) as Promise<InstalledMod[]>,
-  deleteMod: (instanceId, modId) =>
-    ipcRenderer.invoke('mods:delete', instanceId, modId) as Promise<InstalledMod[]>,
-  importMods: (instanceId) =>
-    ipcRenderer.invoke('mods:import', instanceId) as Promise<InstalledMod[]>,
+  installedMods: (instanceId, contentType) =>
+    ipcRenderer.invoke('mods:installed', instanceId, contentType) as Promise<InstalledMod[]>,
+  toggleMod: (instanceId, modId, enabled, contentType) =>
+    ipcRenderer.invoke('mods:toggle', instanceId, modId, enabled, contentType) as Promise<InstalledMod[]>,
+  deleteMod: (instanceId, modId, contentType) =>
+    ipcRenderer.invoke('mods:delete', instanceId, modId, contentType) as Promise<InstalledMod[]>,
+  importMods: (instanceId, contentType) =>
+    ipcRenderer.invoke('mods:import', instanceId, contentType) as Promise<InstalledMod[]>,
   curseforgeStatus: () =>
     ipcRenderer.invoke('curseforge:status') as Promise<{ connected: boolean; message?: string }>,
   testCurseforgeKey: (key) =>

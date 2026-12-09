@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import type { AppConfig, Instance, Paths, Profile, Settings } from '../shared/types'
+import type { AppConfig, ContentType, Instance, Paths, Profile, Settings } from '../shared/types'
 
 const DEFAULT_PROFILE: Profile = {
   username: 'Player',
@@ -160,6 +160,25 @@ export class ConfigStore {
 
   modsDir(id: string): string {
     return join(this.instanceDir(id), 'mods')
+  }
+
+  shadersDir(id: string): string {
+    return join(this.instanceDir(id), 'shaderpacks')
+  }
+
+  resourcePacksDir(id: string): string {
+    return join(this.instanceDir(id), 'resourcepacks')
+  }
+
+  dataPacksDir(id: string): string {
+    return join(this.instanceDir(id), 'datapacks')
+  }
+
+  contentDir(id: string, contentType: ContentType = 'mod'): string {
+    if (contentType === 'shader') return this.shadersDir(id)
+    if (contentType === 'resourcepack') return this.resourcePacksDir(id)
+    if (contentType === 'datapack') return this.dataPacksDir(id)
+    return this.modsDir(id)
   }
 
   save(): void {

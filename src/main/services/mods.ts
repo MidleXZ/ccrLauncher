@@ -13,6 +13,7 @@ import {
 import { basename, extname, join } from 'path'
 import type {
   BundleInstallResult,
+  ContentType,
   Instance,
   InstalledMod,
   InstallResult,
@@ -38,7 +39,26 @@ interface InstallPlanItem {
   url: string
 }
 
-const META_FILE = '.ccr-mods.json'
+const META_FILES: Record<ContentType, string> = {
+  mod: '.ccr-mods.json',
+  shader: '.ccr-shaders.json',
+  resourcepack: '.ccr-resourcepacks.json',
+  datapack: '.ccr-datapacks.json'
+}
+
+const FILE_EXT: Record<ContentType, string> = {
+  mod: '.jar',
+  shader: '.zip',
+  resourcepack: '.zip',
+  datapack: '.zip'
+}
+
+const CONTENT_LABELS: Record<ContentType, { singular: string; plural: string; cfSlug: string }> = {
+  mod: { singular: 'mod', plural: 'mods', cfSlug: 'mc-mods' },
+  shader: { singular: 'shader', plural: 'shaders', cfSlug: 'shaders' },
+  resourcepack: { singular: 'resource pack', plural: 'resource packs', cfSlug: 'texture-packs' },
+  datapack: { singular: 'data pack', plural: 'data packs', cfSlug: 'data-packs' }
+}
 
 export class ModsService {
   constructor(
@@ -47,10 +67,12 @@ export class ModsService {
     private curseforge: CurseforgeService
   ) {}
 
-  async list(instanceId: string): Promise<InstalledMod[]> {
-    const instance = this.requireInstance(instanceId)
-    const dir = this.ensureModsDir(instanceId)
-    let records = this.readRecords(instanceId)
+  async list(instanceId: string, contentType: ContentType = 'mod'): Promise<InstalledMod[]> {
+    this.requireInstance(instanceId)
+    const dir = this.ensureContentDir(instanceId, contentType)
+    const ext = FILE_EXT[contentType]
+    const disabledExt = `${ext}.disabled`
+    const records = this.readRecords(instanceId, contentType)
     let changed = false
     const keep: InstalledMod[] = []
     for (const record of records) {
@@ -65,12 +87,14 @@ export class ModsService {
         record.enabled = enabled
         changed = true
       }
+      record.contentType = contentType
       keep.push(record)
     }
     const known = new Set(keep.map((r) => r.fileName))
     for (const file of readdirSync(dir)) {
-      if (!file.endsWith('.jar') && !file.endsWith('.jar.disabled')) continue
-      const fileName = file.endsWith('.disabled') ? file.slice(0, -9) : file
+      const lower = file.toLowerCase()
+      if (!lower.endsWith(ext) && !lower.endsWith(disabledExt)) continue
+      const fileName = lower.endsWith('.disabled') ? file.slice(0, -9) : file
       if (known.has(fileName)) continue
       const path = join(dir, fileName)
       const finalPath = existsSync(path) ? path : `${path}.disabled`
@@ -83,8 +107,9 @@ export class ModsService {
       keep.push({
         id: randomUUID(),
         fileName,
-        name: basename(fileName, '.jar').replace(/[-_]+/g, ' '),
+        name: basename(fileName, extname(fileName)).replace(/[-_]+/g, ' '),
         source: 'local',
+        contentType,
         enabled: existsSync(path),
         size,
         installedAt: Date.now()
@@ -93,25 +118,39 @@ export class ModsService {
       changed = true
     }
     keep.sort((a, b) => a.name.localeCompare(b.name))
-    if (changed) this.writeRecords(instanceId, keep)
-    this.syncModCount(instanceId, keep.length)
+    if (changed) this.writeRecords(instanceId, keep, contentType)
+    if (contentType === 'mod') this.syncModCount(instanceId, keep.length)
+    if (contentType === 'datapack') this.syncDataPacksToWorlds(instanceId, keep)
     return keep
   }
 
   async installModrinth(
     projectId: string,
     instanceId: string,
-    versionId?: string
+    versionId?: string,
+    contentType: ContentType = 'mod'
   ): Promise<InstallResult> {
-    const instance = this.requireModdedInstance(instanceId)
-    const task = tasks.start('install', `Installing mod`, 'Resolving dependencies', instanceId)
+    const instance =
+      contentType === 'mod'
+        ? this.requireModdedInstance(instanceId)
+        : this.requireInstance(instanceId)
+    const label = CONTENT_LABELS[contentType]
+    const task = tasks.start(
+      'install',
+      `Installing ${label.singular}`,
+      contentType === 'mod' ? 'Resolving dependencies' : 'Preparing download',
+      instanceId
+    )
     try {
-      const plan = await this.buildModrinthPlan(projectId, instance, versionId)
-      const installed = await this.executePlan(instanceId, plan, task)
+      const plan = await this.buildModrinthPlan(projectId, instance, versionId, contentType)
+      const installed = await this.executePlan(instanceId, plan, task, 0, 100, contentType)
+      if (contentType === 'datapack') {
+        this.syncDataPacksToWorlds(instanceId)
+      }
       task.done(
         plan.length > 1
           ? `Installed ${plan[0].name} + ${plan.length - 1} dependenc${plan.length === 2 ? 'y' : 'ies'}`
-          : `Installed ${plan[0]?.name ?? 'mod'}`
+          : `Installed ${plan[0]?.name ?? label.singular}`
       )
       return { installed, skipped: [] }
     } catch (error) {
@@ -138,7 +177,7 @@ export class ModsService {
           const rangeStart = (i / unique.length) * 100
           const rangeEnd = ((i + 1) / unique.length) * 100
           if (plan.length > 0) {
-            const added = await this.executePlan(instanceId, plan, task, rangeStart, rangeEnd)
+            const added = await this.executePlan(instanceId, plan, task, rangeStart, rangeEnd, 'mod')
             installed.push(...added)
           }
         } catch (error) {
@@ -168,17 +207,30 @@ export class ModsService {
   async installCurseforge(
     modId: string,
     instanceId: string,
-    fileId?: string
+    fileId?: string,
+    contentType: ContentType = 'mod'
   ): Promise<InstallResult> {
-    const instance = this.requireModdedInstance(instanceId)
-    const task = tasks.start('install', 'Installing mod', 'Resolving dependencies', instanceId)
+    const instance =
+      contentType === 'mod'
+        ? this.requireModdedInstance(instanceId)
+        : this.requireInstance(instanceId)
+    const label = CONTENT_LABELS[contentType]
+    const task = tasks.start(
+      'install',
+      `Installing ${label.singular}`,
+      contentType === 'mod' ? 'Resolving dependencies' : 'Preparing download',
+      instanceId
+    )
     try {
-      const plan = await this.buildCurseforgePlan(modId, instance, fileId)
-      const installed = await this.executePlan(instanceId, plan, task)
+      const plan = await this.buildCurseforgePlan(modId, instance, fileId, contentType)
+      const installed = await this.executePlan(instanceId, plan, task, 0, 100, contentType)
+      if (contentType === 'datapack') {
+        this.syncDataPacksToWorlds(instanceId)
+      }
       task.done(
         plan.length > 1
           ? `Installed ${plan[0].name} + ${plan.length - 1} dependenc${plan.length === 2 ? 'y' : 'ies'}`
-          : `Installed ${plan[0]?.name ?? 'mod'}`
+          : `Installed ${plan[0]?.name ?? label.singular}`
       )
       return { installed, skipped: [] }
     } catch (error) {
@@ -187,24 +239,33 @@ export class ModsService {
     }
   }
 
-  async toggle(instanceId: string, modId: string, enabled: boolean): Promise<InstalledMod[]> {
-    const dir = this.ensureModsDir(instanceId)
-    const records = this.readRecords(instanceId)
+  async toggle(
+    instanceId: string,
+    modId: string,
+    enabled: boolean,
+    contentType: ContentType = 'mod'
+  ): Promise<InstalledMod[]> {
+    const dir = this.ensureContentDir(instanceId, contentType)
+    const records = this.readRecords(instanceId, contentType)
     const record = records.find((r) => r.id === modId)
-    if (!record) throw new Error('That mod is no longer installed.')
+    if (!record) throw new Error(`That ${CONTENT_LABELS[contentType].singular} is no longer installed.`)
     const from = join(dir, record.enabled ? record.fileName : `${record.fileName}.disabled`)
     const to = join(dir, enabled ? record.fileName : `${record.fileName}.disabled`)
     if (existsSync(from) && from !== to) renameSync(from, to)
     record.enabled = enabled
-    this.writeRecords(instanceId, records)
-    return this.list(instanceId)
+    this.writeRecords(instanceId, records, contentType)
+    return this.list(instanceId, contentType)
   }
 
-  async remove(instanceId: string, modId: string): Promise<InstalledMod[]> {
-    const dir = this.ensureModsDir(instanceId)
-    const records = this.readRecords(instanceId)
+  async remove(
+    instanceId: string,
+    modId: string,
+    contentType: ContentType = 'mod'
+  ): Promise<InstalledMod[]> {
+    const dir = this.ensureContentDir(instanceId, contentType)
+    const records = this.readRecords(instanceId, contentType)
     const record = records.find((r) => r.id === modId)
-    if (!record) throw new Error('That mod is no longer installed.')
+    if (!record) throw new Error(`That ${CONTENT_LABELS[contentType].singular} is no longer installed.`)
     for (const path of [join(dir, record.fileName), join(dir, `${record.fileName}.disabled`)]) {
       try {
         if (existsSync(path)) unlinkSync(path)
@@ -212,52 +273,73 @@ export class ModsService {
         /* ignore */
       }
     }
+    if (contentType === 'datapack') {
+      this.removeDataPackFromWorlds(instanceId, record.fileName)
+    }
     this.writeRecords(
       instanceId,
-      records.filter((r) => r.id !== modId)
+      records.filter((r) => r.id !== modId),
+      contentType
     )
-    return this.list(instanceId)
+    return this.list(instanceId, contentType)
   }
 
-  async importFiles(instanceId: string, paths: string[]): Promise<InstalledMod[]> {
-    this.requireModdedInstance(instanceId)
-    const dir = this.ensureModsDir(instanceId)
-    const jars = paths.filter((p) => extname(p).toLowerCase() === '.jar' && existsSync(p))
-    if (jars.length === 0) return this.list(instanceId)
-    const task = tasks.start('import', 'Importing mods', `${jars.length} file${jars.length === 1 ? '' : 's'}`, instanceId)
-    const records = this.readRecords(instanceId)
+  async importFiles(
+    instanceId: string,
+    paths: string[],
+    contentType: ContentType = 'mod'
+  ): Promise<InstalledMod[]> {
+    if (contentType === 'mod') {
+      this.requireModdedInstance(instanceId)
+    } else {
+      this.requireInstance(instanceId)
+    }
+    const dir = this.ensureContentDir(instanceId, contentType)
+    const ext = FILE_EXT[contentType]
+    const label = CONTENT_LABELS[contentType]
+    const files = paths.filter((p) => extname(p).toLowerCase() === ext && existsSync(p))
+    if (files.length === 0) return this.list(instanceId, contentType)
+    const task = tasks.start(
+      'import',
+      `Importing ${label.plural}`,
+      `${files.length} file${files.length === 1 ? '' : 's'}`,
+      instanceId
+    )
+    const records = this.readRecords(instanceId, contentType)
     let index = 0
-    for (const sourcePath of jars) {
-      const fileName = this.uniqueFileName(dir, sanitizeFileName(basename(sourcePath)), records)
+    for (const sourcePath of files) {
+      const fileName = this.uniqueFileName(dir, sanitizeFileName(basename(sourcePath)), records, contentType)
       copyFileSync(sourcePath, join(dir, fileName))
       records.push({
         id: randomUUID(),
         fileName,
-        name: basename(fileName, '.jar').replace(/[-_]+/g, ' '),
+        name: basename(fileName, extname(fileName)).replace(/[-_]+/g, ' '),
         source: 'local',
+        contentType,
         enabled: true,
         size: statSync(sourcePath).size,
         installedAt: Date.now()
       })
       index++
-      task.progress((index / jars.length) * 100, `Imported ${basename(sourcePath)}`)
+      task.progress((index / files.length) * 100, `Imported ${basename(sourcePath)}`)
     }
-    this.writeRecords(instanceId, records)
-    task.done(`Imported ${jars.length} mod${jars.length === 1 ? '' : 's'}`)
-    return this.list(instanceId)
+    this.writeRecords(instanceId, records, contentType)
+    task.done(`Imported ${files.length} ${files.length === 1 ? label.singular : label.plural}`)
+    return this.list(instanceId, contentType)
   }
 
-  async modsDirectory(instanceId: string): Promise<string> {
-    return this.ensureModsDir(instanceId)
+  async modsDirectory(instanceId: string, contentType: ContentType = 'mod'): Promise<string> {
+    return this.ensureContentDir(instanceId, contentType)
   }
 
   private async buildModrinthPlan(
     projectId: string,
     instance: Instance,
-    versionId?: string
+    versionId?: string,
+    contentType: ContentType = 'mod'
   ): Promise<InstallPlanItem[]> {
     const installed = new Set(
-      this.readRecords(instance.id)
+      this.readRecords(instance.id, contentType)
         .filter((r) => r.projectId)
         .map((r) => `modrinth:${r.projectId}`)
     )
@@ -276,7 +358,8 @@ export class ModsService {
         next.projectId,
         instance.gameVersion,
         instance.loader,
-        next.versionId
+        next.versionId,
+        contentType
       )
       plan.push({
         source: 'modrinth',
@@ -284,17 +367,19 @@ export class ModsService {
         versionId: version.id,
         name: info.title,
         iconUrl: info.iconUrl,
-        projectUrl: `https://modrinth.com/mod/${info.slug}`,
+        projectUrl: `https://modrinth.com/${contentType}/${info.slug}`,
         versionNumber: version.version_number,
         fileName: sanitizeFileName(file.filename),
         size: file.size,
         url: file.url
       })
-      for (const dep of version.dependencies) {
-        if (dep.dependency_type !== 'required' || !dep.project_id) continue
-        if (seen.has(dep.project_id)) continue
-        if (installed.has(`modrinth:${dep.project_id}`)) continue
-        queue.push({ projectId: dep.project_id, versionId: dep.version_id ?? undefined })
+      if (contentType === 'mod') {
+        for (const dep of version.dependencies) {
+          if (dep.dependency_type !== 'required' || !dep.project_id) continue
+          if (seen.has(dep.project_id)) continue
+          if (installed.has(`modrinth:${dep.project_id}`)) continue
+          queue.push({ projectId: dep.project_id, versionId: dep.version_id ?? undefined })
+        }
       }
     }
     return plan
@@ -303,10 +388,11 @@ export class ModsService {
   private async buildCurseforgePlan(
     modId: string,
     instance: Instance,
-    fileId?: string
+    fileId?: string,
+    contentType: ContentType = 'mod'
   ): Promise<InstallPlanItem[]> {
     const installed = new Set(
-      this.readRecords(instance.id)
+      this.readRecords(instance.id, contentType)
         .filter((r) => r.projectId)
         .map((r) => `curseforge:${r.projectId}`)
     )
@@ -314,10 +400,12 @@ export class ModsService {
       modId,
       instance.gameVersion,
       instance.loader,
-      fileId
+      fileId,
+      contentType
     )
     const firstInfo = await this.curseforge.getModInfo(modId)
     const plan: InstallPlanItem[] = []
+    const cfSlug = CONTENT_LABELS[contentType].cfSlug
     const makeItem = async (
       rawFile: Awaited<ReturnType<CurseforgeService['resolveFile']>>,
       info: { name: string; iconUrl?: string; slug: string; id: string }
@@ -327,23 +415,25 @@ export class ModsService {
       versionId: String(rawFile.id),
       name: info.name,
       iconUrl: info.iconUrl,
-      projectUrl: `https://www.curseforge.com/minecraft/mc-mods/${info.slug}`,
+      projectUrl: `https://www.curseforge.com/minecraft/${cfSlug}/${info.slug}`,
       versionNumber: rawFile.displayName,
       fileName: sanitizeFileName(rawFile.fileName),
       size: rawFile.fileLength,
       url: await this.curseforge.downloadUrl(info.id, rawFile)
     })
     plan.push(await makeItem(first, { ...firstInfo, slug: firstInfo.slug, id: String(firstInfo.id) }))
-    for (const dep of first.dependencies ?? []) {
-      if (dep.relationType !== 3) continue
-      const depId = String(dep.modId)
-      if (installed.has(`curseforge:${depId}`)) continue
-      try {
-        const info = await this.curseforge.getModInfo(depId)
-        const file = await this.curseforge.resolveFile(depId, instance.gameVersion, instance.loader)
-        plan.push(await makeItem(file, { ...info, id: String(info.id) }))
-      } catch {
-        /* optional dependency resolution failure should not block the install */
+    if (contentType === 'mod') {
+      for (const dep of first.dependencies ?? []) {
+        if (dep.relationType !== 3) continue
+        const depId = String(dep.modId)
+        if (installed.has(`curseforge:${depId}`)) continue
+        try {
+          const info = await this.curseforge.getModInfo(depId)
+          const file = await this.curseforge.resolveFile(depId, instance.gameVersion, instance.loader, undefined, 'mod')
+          plan.push(await makeItem(file, { ...info, id: String(info.id) }))
+        } catch {
+          /* optional dependency resolution failure should not block the install */
+        }
       }
     }
     return plan
@@ -354,11 +444,12 @@ export class ModsService {
     plan: InstallPlanItem[],
     task: TaskHandle,
     rangeStart = 0,
-    rangeEnd = 100
+    rangeEnd = 100,
+    contentType: ContentType = 'mod'
   ): Promise<InstalledMod[]> {
-    if (plan.length === 0) return this.list(instanceId)
-    const dir = this.ensureModsDir(instanceId)
-    let records = this.readRecords(instanceId)
+    if (plan.length === 0) return this.list(instanceId, contentType)
+    const dir = this.ensureContentDir(instanceId, contentType)
+    let records = this.readRecords(instanceId, contentType)
     const installed: InstalledMod[] = []
     for (let i = 0; i < plan.length; i++) {
       const item = plan[i]
@@ -373,9 +464,12 @@ export class ModsService {
             /* ignore */
           }
         }
+        if (contentType === 'datapack') {
+          this.removeDataPackFromWorlds(instanceId, existing.fileName)
+        }
         records = records.filter((r) => r.id !== existing.id)
       }
-      const fileName = this.uniqueFileName(dir, item.fileName, records)
+      const fileName = this.uniqueFileName(dir, item.fileName, records, contentType)
       const step = (rangeEnd - rangeStart) / plan.length
       const baseProgress = rangeStart + (i / plan.length) * (rangeEnd - rangeStart)
       task.progress(baseProgress, `Downloading ${item.name}`)
@@ -393,6 +487,7 @@ export class ModsService {
         fileName,
         name: item.name,
         source: item.source,
+        contentType,
         projectId: item.projectId,
         versionId: item.versionId,
         versionNumber: item.versionNumber,
@@ -404,15 +499,21 @@ export class ModsService {
       }
       records.push(record)
       installed.push(record)
-      this.writeRecords(instanceId, records)
+      this.writeRecords(instanceId, records, contentType)
     }
-    this.syncModCount(instanceId, records.length)
+    if (contentType === 'mod') this.syncModCount(instanceId, records.length)
     return installed
   }
 
-  private uniqueFileName(dir: string, wanted: string, records: InstalledMod[]): string {
-    const safe = wanted.toLowerCase().endsWith('.jar') ? wanted : `${wanted}.jar`
-    const base = safe.slice(0, -4)
+  private uniqueFileName(
+    dir: string,
+    wanted: string,
+    records: InstalledMod[],
+    contentType: ContentType = 'mod'
+  ): string {
+    const ext = FILE_EXT[contentType]
+    const safe = wanted.toLowerCase().endsWith(ext) ? wanted : `${wanted}${ext}`
+    const base = safe.slice(0, -ext.length)
     let candidate = safe
     let counter = 2
     const owned = new Set(records.map((r) => r.fileName.toLowerCase()))
@@ -420,14 +521,14 @@ export class ModsService {
       (existsSync(join(dir, candidate)) || owned.has(candidate.toLowerCase())) &&
       counter < 100
     ) {
-      candidate = `${base} (${counter}).jar`
+      candidate = `${base} (${counter})${ext}`
       counter++
     }
     return candidate
   }
 
-  private ensureModsDir(instanceId: string): string {
-    const dir = this.config.modsDir(instanceId)
+  private ensureContentDir(instanceId: string, contentType: ContentType = 'mod'): string {
+    const dir = this.config.contentDir(instanceId, contentType)
     mkdirSync(dir, { recursive: true })
     mkdirSync(join(this.config.instanceDir(instanceId), 'saves'), { recursive: true })
     return dir
@@ -449,8 +550,8 @@ export class ModsService {
     return instance
   }
 
-  private readRecords(instanceId: string): InstalledMod[] {
-    const path = join(this.ensureModsDir(instanceId), META_FILE)
+  private readRecords(instanceId: string, contentType: ContentType = 'mod'): InstalledMod[] {
+    const path = join(this.ensureContentDir(instanceId, contentType), META_FILES[contentType])
     if (!existsSync(path)) return []
     try {
       const parsed = JSON.parse(readFileSync(path, 'utf8'))
@@ -460,10 +561,14 @@ export class ModsService {
     }
   }
 
-  private writeRecords(instanceId: string, records: InstalledMod[]): void {
-    const path = join(this.ensureModsDir(instanceId), META_FILE)
+  private writeRecords(
+    instanceId: string,
+    records: InstalledMod[],
+    contentType: ContentType = 'mod'
+  ): void {
+    const path = join(this.ensureContentDir(instanceId, contentType), META_FILES[contentType])
     writeFileSync(path, JSON.stringify(records, null, 2))
-    this.syncModCount(instanceId, records.length)
+    if (contentType === 'mod') this.syncModCount(instanceId, records.length)
   }
 
   private syncModCount(instanceId: string, count: number): void {
@@ -473,6 +578,57 @@ export class ModsService {
       i.id === instanceId ? { ...i, modCount: count } : i
     )
     this.config.setInstances(instances)
+  }
+
+  syncDataPacksToWorlds(instanceId: string, records?: InstalledMod[]): void {
+    try {
+      const savesDir = join(this.config.instanceDir(instanceId), 'saves')
+      if (!existsSync(savesDir)) return
+      const dataPacksDir = this.ensureContentDir(instanceId, 'datapack')
+      const items = records ?? this.readRecords(instanceId, 'datapack')
+      for (const entry of readdirSync(savesDir)) {
+        const worldDir = join(savesDir, entry)
+        try {
+          if (!statSync(worldDir).isDirectory()) continue
+        } catch {
+          continue
+        }
+        const worldDataPacks = join(worldDir, 'datapacks')
+        mkdirSync(worldDataPacks, { recursive: true })
+        for (const item of items) {
+          const src = join(dataPacksDir, item.fileName)
+          const dst = join(worldDataPacks, item.fileName)
+          try {
+            if (item.enabled && existsSync(src)) {
+              if (!existsSync(dst)) copyFileSync(src, dst)
+            } else if (existsSync(dst)) {
+              unlinkSync(dst)
+            }
+          } catch {
+            /* ignore world copy error */
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private removeDataPackFromWorlds(instanceId: string, fileName: string): void {
+    try {
+      const savesDir = join(this.config.instanceDir(instanceId), 'saves')
+      if (!existsSync(savesDir)) return
+      for (const entry of readdirSync(savesDir)) {
+        const dst = join(savesDir, entry, 'datapacks', fileName)
+        try {
+          if (existsSync(dst)) unlinkSync(dst)
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* ignore */
+    }
   }
 }
 

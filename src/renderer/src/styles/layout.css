@@ -73,15 +73,15 @@
 
 /* Sidebar */
 .sidebar {
-  width: 86px;
+  width: 88px;
   flex-shrink: 0;
   height: calc(100% - 28px);
   margin: 14px 14px 14px 14px;
-  padding: 18px 13px 16px;
+  padding: 16px 10px 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 14px;
   border-radius: 22px;
   border: 1px solid rgba(255, 255, 255, 0.09);
   background: linear-gradient(180deg, rgba(18, 18, 30, 0.74), rgba(8, 8, 14, 0.64));
@@ -129,7 +129,7 @@
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 6px;
   width: 100%;
   align-items: center;
   -webkit-app-region: no-drag;
@@ -137,14 +137,15 @@
 
 .nav-item {
   position: relative;
-  width: 60px;
-  height: 54px;
+  width: 66px;
+  min-height: 48px;
+  padding: 6px 4px;
   border-radius: 15px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   color: var(--text-faint);
   border: 1px solid transparent;
   transition:
@@ -155,17 +156,20 @@
 }
 
 .nav-item svg {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
   stroke-width: 1.9;
+  flex-shrink: 0;
   transition: transform 0.18s ease;
 }
 
 .nav-item span {
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 650;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
+  text-align: center;
+  line-height: 1.15;
 }
 
 .nav-item:hover {
@@ -196,7 +200,7 @@
 .nav-item.active::before {
   content: '';
   position: absolute;
-  left: -13px;
+  left: -10px;
   top: 50%;
   transform: translateY(-50%);
   width: 3px;

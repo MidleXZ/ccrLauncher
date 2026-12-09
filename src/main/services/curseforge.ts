@@ -1,4 +1,5 @@
 import type {
+  ContentType,
   LoaderKind,
   ModFile,
   ModProject,
@@ -9,7 +10,20 @@ import { fetchJson } from './http'
 
 const API = 'https://api.curseforge.com/v1'
 const MINECRAFT_GAME_ID = 432
-const MODS_CLASS_ID = 6
+
+const CLASS_IDS: Record<ContentType, number> = {
+  mod: 6,
+  resourcepack: 12,
+  shader: 6552,
+  datapack: 6945
+}
+
+const URL_SLUGS: Record<ContentType, string> = {
+  mod: 'mc-mods',
+  resourcepack: 'texture-packs',
+  shader: 'shaders',
+  datapack: 'data-packs'
+}
 
 const LOADER_IDS: Record<LoaderKind, number> = {
   vanilla: 0,
@@ -130,16 +144,19 @@ export class CurseforgeService {
   }
 
   async search(query: ModSearchQuery): Promise<{ results: ModResult[]; total: number }> {
+    const contentType: ContentType = query.contentType ?? 'mod'
     const params = new URLSearchParams({
       gameId: String(MINECRAFT_GAME_ID),
-      classId: String(MODS_CLASS_ID),
+      classId: String(CLASS_IDS[contentType]),
       searchFilter: query.query ?? '',
       gameVersion: query.gameVersion ?? '',
-      modLoaderType: String(LOADER_IDS[query.loader] ?? 0),
       index: String(query.offset ?? 0),
       pageSize: String(query.limit ?? 20),
       sortOrder: 'desc'
     })
+    if (contentType === 'mod' && query.loader !== 'vanilla') {
+      params.set('modLoaderType', String(LOADER_IDS[query.loader] ?? 0))
+    }
     const sortField =
       query.sort === 'downloads'
         ? '6'
@@ -154,14 +171,19 @@ export class CurseforgeService {
       headers: this.headers()
     })
     return {
-      results: response.data.map((mod) => this.mapMod(mod)),
+      results: response.data.map((mod) => this.mapMod(mod, contentType)),
       total: response.pagination.totalCount
     }
   }
 
-  async featured(gameVersion: string, loader: LoaderKind): Promise<ModResult[]> {
+  async featured(
+    gameVersion: string,
+    loader: LoaderKind,
+    contentType: ContentType = 'mod'
+  ): Promise<ModResult[]> {
     const result = await this.search({
       source: 'curseforge',
+      contentType,
       gameVersion,
       loader,
       limit: 4,
@@ -175,13 +197,14 @@ export class CurseforgeService {
     id: string,
     gameVersion: string,
     loader: LoaderKind,
-    descriptionOnly = false
+    descriptionOnly = false,
+    contentType: ContentType = 'mod'
   ): Promise<ModProject> {
     const modResponse = await fetchJson<{ data: CfMod }>(`${API}/mods/${encodeURIComponent(id)}`, {
       headers: this.headers()
     })
     const mod = modResponse.data
-    const versions = descriptionOnly ? [] : await this.getFiles(id, gameVersion, loader)
+    const versions = descriptionOnly ? [] : await this.getFiles(id, gameVersion, loader, contentType)
     let body = ''
     try {
       const descriptionResponse = await fetchJson<{ data: string }>(
@@ -193,7 +216,7 @@ export class CurseforgeService {
       body = stripHtml(mod.summary)
     }
     return {
-      result: this.mapMod(mod),
+      result: this.mapMod(mod, contentType),
       description: stripHtml(mod.summary),
       body,
       gallery: (mod.screenshots ?? []).map((s) => s.url),
@@ -203,19 +226,37 @@ export class CurseforgeService {
     }
   }
 
-  async getFiles(modId: string, gameVersion: string, loader: LoaderKind): Promise<ModFile[]> {
-    const params = new URLSearchParams({
-      gameVersion: gameVersion ?? '',
-      modLoaderType: String(LOADER_IDS[loader] ?? 0),
-      pageSize: '50'
-    })
+  private async fetchRawFiles(
+    modId: string,
+    gameVersion?: string,
+    loader?: LoaderKind,
+    includeLoader = false
+  ): Promise<CfFile[]> {
+    const params = new URLSearchParams({ pageSize: '50' })
+    if (gameVersion) params.set('gameVersion', gameVersion)
+    if (includeLoader && loader && loader !== 'vanilla') {
+      params.set('modLoaderType', String(LOADER_IDS[loader] ?? 0))
+    }
     const response = await fetchJson<{ data: CfFile[] }>(
       `${API}/mods/${encodeURIComponent(modId)}/files?${params.toString()}`,
       { headers: this.headers() }
     )
-    const files = response.data
+    return response.data
       .filter((f) => f.isAvailable && f.fileStatus === 4)
       .sort((a, b) => new Date(b.fileDate).getTime() - new Date(a.fileDate).getTime())
+  }
+
+  async getFiles(
+    modId: string,
+    gameVersion: string,
+    loader: LoaderKind,
+    contentType: ContentType = 'mod'
+  ): Promise<ModFile[]> {
+    const includeLoader = contentType === 'mod'
+    let files = await this.fetchRawFiles(modId, gameVersion, loader, includeLoader)
+    if (files.length === 0 && contentType !== 'mod' && gameVersion) {
+      files = await this.fetchRawFiles(modId, undefined, undefined, false)
+    }
     return files.map((file) => this.mapFile(file))
   }
 
@@ -223,7 +264,8 @@ export class CurseforgeService {
     modId: string,
     gameVersion: string,
     loader: LoaderKind,
-    fileId?: string
+    fileId?: string,
+    contentType: ContentType = 'mod'
   ): Promise<CfFile> {
     let file: CfFile | undefined
     if (fileId) {
@@ -233,10 +275,14 @@ export class CurseforgeService {
       )
       file = response.data
     } else {
-      const files = await this.getFiles(modId, gameVersion, loader)
+      const files = await this.getFiles(modId, gameVersion, loader, contentType)
       const first = files[0]
       if (!first) {
-        throw new Error(`No CurseForge file is available for Minecraft ${gameVersion} on ${loader}.`)
+        throw new Error(
+          contentType === 'mod'
+            ? `No CurseForge file is available for Minecraft ${gameVersion} on ${loader}.`
+            : `No CurseForge file is available for Minecraft ${gameVersion}.`
+        )
       }
       const response = await fetchJson<{ data: CfFile }>(
         `${API}/mods/${encodeURIComponent(modId)}/files/${first.id}`,
@@ -274,7 +320,7 @@ export class CurseforgeService {
     }
   }
 
-  private mapMod(mod: CfMod): ModResult {
+  private mapMod(mod: CfMod, contentType: ContentType = 'mod'): ModResult {
     const loaders = new Set<string>()
     for (const index of mod.latestFilesIndexes ?? []) {
       if (index.modLoader === 1) loaders.add('forge')
@@ -283,9 +329,11 @@ export class CurseforgeService {
       if (index.modLoader === 6) loaders.add('neoforge')
     }
     const gameVersions = [...new Set((mod.latestFilesIndexes ?? []).map((i) => i.gameVersion))]
+    const urlSlug = URL_SLUGS[contentType]
     return {
       id: String(mod.id),
       source: 'curseforge',
+      contentType,
       name: mod.name,
       slug: mod.slug,
       author: mod.authors?.[0]?.name ?? 'Community',
@@ -297,7 +345,7 @@ export class CurseforgeService {
       loaders: [...loaders],
       gameVersions,
       updatedAt: mod.dateModified,
-      projectUrl: mod.links?.websiteUrl ?? `https://www.curseforge.com/minecraft/mc-mods/${mod.slug}`
+      projectUrl: mod.links?.websiteUrl ?? `https://www.curseforge.com/minecraft/${urlSlug}/${mod.slug}`
     }
   }
 

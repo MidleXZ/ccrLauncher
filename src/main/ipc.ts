@@ -4,6 +4,7 @@ import { join } from 'path'
 import { randomUUID } from 'crypto'
 import type {
   BootstrapData,
+  ContentType,
   CreateInstanceInput,
   Instance,
   ModSearchQuery,
@@ -254,8 +255,8 @@ export function registerIpc(services: Services): void {
     await shell.openPath(dir)
   })
 
-  ipcMain.handle('instances:open-mods', async (_event, id: string) => {
-    const dir = config.modsDir(id)
+  ipcMain.handle('instances:open-mods', async (_event, id: string, contentType: ContentType = 'mod') => {
+    const dir = config.contentDir(id, contentType)
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
     await shell.openPath(dir)
   })
@@ -269,31 +270,51 @@ export function registerIpc(services: Services): void {
     return modrinth.search(query)
   })
 
-  ipcMain.handle('mods:featured', async (_event, gameVersion: string, loader: Instance['loader']) => {
-    try {
-      return await modrinth.featured(gameVersion, loader)
-    } catch {
-      return []
-    }
-  })
-
   ipcMain.handle(
-    'mods:project',
-    async (_event, source: 'modrinth' | 'curseforge', id: string, gameVersion: string, loader: Instance['loader']) => {
-      return source === 'curseforge'
-        ? curseforge.getProject(id, gameVersion, loader)
-        : modrinth.getProject(id, gameVersion, loader)
+    'mods:featured',
+    async (_event, gameVersion: string, loader: Instance['loader'], contentType: ContentType = 'mod') => {
+      try {
+        return await modrinth.featured(gameVersion, loader, contentType)
+      } catch {
+        return []
+      }
     }
   )
 
-  ipcMain.handle('mods:install', async (_event, source: 'modrinth' | 'curseforge', id: string, instanceId: string, versionId?: string) => {
-    const result =
-      source === 'curseforge'
-        ? await mods.installCurseforge(id, instanceId, versionId)
-        : await mods.installModrinth(id, instanceId, versionId)
-    notifyConfig()
-    return result
-  })
+  ipcMain.handle(
+    'mods:project',
+    async (
+      _event,
+      source: 'modrinth' | 'curseforge',
+      id: string,
+      gameVersion: string,
+      loader: Instance['loader'],
+      contentType: ContentType = 'mod'
+    ) => {
+      return source === 'curseforge'
+        ? curseforge.getProject(id, gameVersion, loader, false, contentType)
+        : modrinth.getProject(id, gameVersion, loader, false, contentType)
+    }
+  )
+
+  ipcMain.handle(
+    'mods:install',
+    async (
+      _event,
+      source: 'modrinth' | 'curseforge',
+      id: string,
+      instanceId: string,
+      versionId?: string,
+      contentType: ContentType = 'mod'
+    ) => {
+      const result =
+        source === 'curseforge'
+          ? await mods.installCurseforge(id, instanceId, versionId, contentType)
+          : await mods.installModrinth(id, instanceId, versionId, contentType)
+      notifyConfig()
+      return result
+    }
+  )
 
   ipcMain.handle('mods:install-bundle', async (_event, projectIds: string[], instanceId: string) => {
     const result = await mods.installModrinthBundle(projectIds, instanceId)
@@ -301,27 +322,50 @@ export function registerIpc(services: Services): void {
     return result
   })
 
-  ipcMain.handle('mods:installed', (_event, instanceId: string) => mods.list(instanceId))
-  ipcMain.handle('mods:toggle', async (_event, instanceId: string, modId: string, enabled: boolean) => {
-    const result = await mods.toggle(instanceId, modId, enabled)
-    notifyConfig()
-    return result
-  })
-  ipcMain.handle('mods:delete', async (_event, instanceId: string, modId: string) => {
-    const result = await mods.remove(instanceId, modId)
-    notifyConfig()
-    return result
-  })
-  ipcMain.handle('mods:import', async (event, instanceId: string) => {
+  ipcMain.handle('mods:installed', (_event, instanceId: string, contentType: ContentType = 'mod') =>
+    mods.list(instanceId, contentType)
+  )
+  ipcMain.handle(
+    'mods:toggle',
+    async (_event, instanceId: string, modId: string, enabled: boolean, contentType: ContentType = 'mod') => {
+      const result = await mods.toggle(instanceId, modId, enabled, contentType)
+      notifyConfig()
+      return result
+    }
+  )
+  ipcMain.handle(
+    'mods:delete',
+    async (_event, instanceId: string, modId: string, contentType: ContentType = 'mod') => {
+      const result = await mods.remove(instanceId, modId, contentType)
+      notifyConfig()
+      return result
+    }
+  )
+  ipcMain.handle('mods:import', async (event, instanceId: string, contentType: ContentType = 'mod') => {
     const win = BrowserWindow.fromWebContents(event.sender)
+    const labelMap: Record<ContentType, { title: string; filterName: string; ext: string }> = {
+      mod: { title: 'Add mods to your instance', filterName: 'Minecraft mods', ext: 'jar' },
+      shader: { title: 'Add shaders to your instance', filterName: 'Minecraft shaders', ext: 'zip' },
+      resourcepack: {
+        title: 'Add resource packs to your instance',
+        filterName: 'Minecraft resource packs',
+        ext: 'zip'
+      },
+      datapack: {
+        title: 'Add data packs to your instance',
+        filterName: 'Minecraft data packs',
+        ext: 'zip'
+      }
+    }
+    const meta = labelMap[contentType] ?? labelMap.mod
     const options: Electron.OpenDialogOptions = {
-      title: 'Add mods to your instance',
+      title: meta.title,
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Minecraft mods', extensions: ['jar'] }]
+      filters: [{ name: meta.filterName, extensions: [meta.ext] }]
     }
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (picked.canceled || picked.filePaths.length === 0) return mods.list(instanceId)
-    const result = await mods.importFiles(instanceId, picked.filePaths)
+    if (picked.canceled || picked.filePaths.length === 0) return mods.list(instanceId, contentType)
+    const result = await mods.importFiles(instanceId, picked.filePaths, contentType)
     notifyConfig()
     return result
   })
@@ -376,6 +420,7 @@ export function registerIpc(services: Services): void {
   ipcMain.handle('settings:open-logs', () => shell.openPath(config.paths.logs))
 
   ipcMain.handle('launch', async (_event, id: string) => {
+    mods.syncDataPacksToWorlds(id)
     await launcher.launch(id)
   })
   ipcMain.handle('launch:stop', () => launcher.stop())

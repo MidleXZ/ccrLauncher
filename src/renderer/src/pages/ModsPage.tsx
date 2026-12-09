@@ -3,14 +3,15 @@ import {
   AlertCircle,
   Blocks,
   CheckCircle2,
+  Database,
   Download,
   DownloadCloud,
   ExternalLink,
   FolderPlus,
   Globe,
-  Heart,
   KeyRound,
   Package,
+  Palette,
   Play,
   Plus,
   RefreshCw,
@@ -18,11 +19,12 @@ import {
   SearchX,
   Settings,
   ShieldCheck,
+  Sparkles,
   Trash2,
   TriangleAlert,
   UserRound
 } from 'lucide-react'
-import type { InstalledMod, ModResult } from '../../../shared/types'
+import type { ContentType, Instance, InstalledMod, ModResult } from '../../../shared/types'
 import { useActiveInstance, useStore } from '../store'
 import {
   errorText,
@@ -42,28 +44,158 @@ type Tab = 'browse' | 'installed'
 type Source = 'modrinth' | 'curseforge'
 type Sort = 'relevance' | 'downloads' | 'follows' | 'updated' | 'newest'
 
-const CATEGORIES = [
-  { value: '', label: 'All' },
-  { value: 'optimization', label: 'Performance' },
-  { value: 'adventure', label: 'Adventure' },
-  { value: 'decoration', label: 'Decoration' },
-  { value: 'technology', label: 'Technology' },
-  { value: 'magic', label: 'Magic' },
-  { value: 'storage', label: 'Storage' },
-  { value: 'worldgen', label: 'Worldgen' },
-  { value: 'utility', label: 'Utility' },
-  { value: 'library', label: 'Libraries' }
-]
+interface ContentMeta {
+  title: string
+  singular: string
+  plural: string
+  capSingular: string
+  capPlural: string
+  folderLabel: string
+  ext: string
+  requiresModded: boolean
+  icon: React.ReactNode
+  subtitle: (instance: Instance) => string
+  tipTitle: string
+  tipBody: (instance: Instance) => string
+  categories: { value: string; label: string }[]
+}
 
-export default function ModsPage(): React.JSX.Element {
+const CONTENT_META: Record<ContentType, ContentMeta> = {
+  mod: {
+    title: 'Mods',
+    singular: 'mod',
+    plural: 'mods',
+    capSingular: 'Mod',
+    capPlural: 'Mods',
+    folderLabel: 'mods',
+    ext: '.jar',
+    requiresModded: true,
+    icon: <Blocks />,
+    subtitle: (active) =>
+      `One-click installs from Modrinth and CurseForge, filtered for Minecraft ${active.gameVersion} and ${loaderLabel(active.loader)}.`,
+    tipTitle: 'Built-in compatibility',
+    tipBody: (active) =>
+      `Results are filtered to Minecraft ${active.gameVersion} and ${loaderLabel(active.loader)}, so everything you see here can load in ${active.name}.`,
+    categories: [
+      { value: '', label: 'All' },
+      { value: 'optimization', label: 'Performance' },
+      { value: 'adventure', label: 'Adventure' },
+      { value: 'decoration', label: 'Decoration' },
+      { value: 'technology', label: 'Technology' },
+      { value: 'magic', label: 'Magic' },
+      { value: 'storage', label: 'Storage' },
+      { value: 'worldgen', label: 'Worldgen' },
+      { value: 'utility', label: 'Utility' },
+      { value: 'library', label: 'Libraries' }
+    ]
+  },
+  shader: {
+    title: 'Shaders',
+    singular: 'shader',
+    plural: 'shaders',
+    capSingular: 'Shader',
+    capPlural: 'Shaders',
+    folderLabel: 'shaders',
+    ext: '.zip',
+    requiresModded: false,
+    icon: <Sparkles />,
+    subtitle: (active) =>
+      `Lighting, shadows and atmosphere packs from Modrinth and CurseForge for Minecraft ${active.gameVersion}.`,
+    tipTitle: 'Using shaders in-game',
+    tipBody: (active) =>
+      `Shaders install into ${active.name}'s shaderpacks folder. Install Iris Shaders in the Mods tab to enable them in Video Settings.`,
+    categories: [
+      { value: '', label: 'All' },
+      { value: 'realistic', label: 'Realistic' },
+      { value: 'semi-realistic', label: 'Semi-Realistic' },
+      { value: 'vanilla-like', label: 'Vanilla-like' },
+      { value: 'cartoon', label: 'Cartoon' },
+      { value: 'fantasy', label: 'Fantasy' },
+      { value: 'atmosphere', label: 'Atmosphere' },
+      { value: 'colored-lighting', label: 'Colored Lighting' },
+      { value: 'path-tracing', label: 'Path Tracing' },
+      { value: 'shadows', label: 'Shadows' },
+      { value: 'low', label: 'Lightweight' }
+    ]
+  },
+  resourcepack: {
+    title: 'Resource Packs',
+    singular: 'resource pack',
+    plural: 'resource packs',
+    capSingular: 'Resource pack',
+    capPlural: 'Resource packs',
+    folderLabel: 'resource packs',
+    ext: '.zip',
+    requiresModded: false,
+    icon: <Palette />,
+    subtitle: (active) =>
+      `Textures, models, GUI themes and sound packs from Modrinth and CurseForge for Minecraft ${active.gameVersion}.`,
+    tipTitle: 'Ready for any instance',
+    tipBody: (active) =>
+      `Resource packs install directly into ${active.name}'s resourcepacks folder and work with both Vanilla and modded instances.`,
+    categories: [
+      { value: '', label: 'All' },
+      { value: '16x', label: '16x' },
+      { value: '32x', label: '32x' },
+      { value: '64x', label: '64x' },
+      { value: '128x', label: '128x+' },
+      { value: 'vanilla-like', label: 'Vanilla-like' },
+      { value: 'realistic', label: 'Realistic' },
+      { value: 'simplistic', label: 'Simplistic' },
+      { value: 'tweaks', label: 'Tweaks' },
+      { value: 'gui', label: 'GUI' },
+      { value: 'entities', label: 'Entities' },
+      { value: 'combat', label: 'Combat' },
+      { value: 'audio', label: 'Audio' }
+    ]
+  },
+  datapack: {
+    title: 'Data Packs',
+    singular: 'data pack',
+    plural: 'data packs',
+    capSingular: 'Data pack',
+    capPlural: 'Data packs',
+    folderLabel: 'data packs',
+    ext: '.zip',
+    requiresModded: false,
+    icon: <Database />,
+    subtitle: (active) =>
+      `World generation, custom recipes, structures and gameplay mechanics for Minecraft ${active.gameVersion}.`,
+    tipTitle: 'Synced to your worlds',
+    tipBody: (active) =>
+      `Enabled data packs are stored in ${active.name}'s datapacks folder and automatically synced into your world saves.`,
+    categories: [
+      { value: '', label: 'All' },
+      { value: 'worldgen', label: 'Worldgen' },
+      { value: 'game-mechanics', label: 'Mechanics' },
+      { value: 'adventure', label: 'Adventure' },
+      { value: 'equipment', label: 'Equipment' },
+      { value: 'mobs', label: 'Mobs' },
+      { value: 'magic', label: 'Magic' },
+      { value: 'technology', label: 'Technology' },
+      { value: 'decoration', label: 'Decoration' },
+      { value: 'utility', label: 'Utility' }
+    ]
+  }
+}
+
+export default function ModsPage({
+  contentType = 'mod'
+}: {
+  contentType?: ContentType
+}): React.JSX.Element {
+  const meta = CONTENT_META[contentType]
   const active = useActiveInstance()
   const config = useStore((state) => state.config)
-  const paths = useStore((state) => state.paths)
   const settings = useStore((state) => state.config?.settings)
   const launch = useStore((state) => state.launch)
   const launchingId = useStore((state) => state.launchingId)
-  const installed = useStore((state) => (active ? state.installed[active.id] : undefined)) ?? []
-  const installedLoaded = useStore((state) => (active ? state.installedLoaded[active.id] : false))
+  const contentKey = active ? `${contentType}:${active.id}` : ''
+  const installed =
+    useStore((state) => (contentKey ? state.installedByContent[contentKey] : undefined)) ?? []
+  const installedLoaded = useStore((state) =>
+    contentKey ? Boolean(state.installedByContentLoaded[contentKey]) : false
+  )
   const refreshInstalled = useStore((state) => state.refreshInstalled)
   const toggleMod = useStore((state) => state.toggleMod)
   const deleteMod = useStore((state) => state.deleteMod)
@@ -94,6 +226,7 @@ export default function ModsPage(): React.JSX.Element {
 
   const hasCfKey = !!settings?.curseforgeKey?.trim()
   const vanilla = active?.loader === 'vanilla'
+  const blockedByVanilla = Boolean(vanilla && meta.requiresModded)
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query.trim()), 350)
@@ -101,8 +234,8 @@ export default function ModsPage(): React.JSX.Element {
   }, [query])
 
   useEffect(() => {
-    if (active) void refreshInstalled(active.id)
-  }, [active?.id, refreshInstalled])
+    if (active) void refreshInstalled(active.id, contentType)
+  }, [active?.id, contentType, refreshInstalled])
 
   useEffect(() => {
     if (!active) return
@@ -119,6 +252,7 @@ export default function ModsPage(): React.JSX.Element {
     window.api
       .searchMods({
         source,
+        contentType,
         query: debouncedQuery,
         gameVersion: active.gameVersion,
         loader: active.loader,
@@ -145,7 +279,18 @@ export default function ModsPage(): React.JSX.Element {
     return () => {
       alive = false
     }
-  }, [active?.id, active?.gameVersion, active?.loader, source, debouncedQuery, category, sort, hasCfKey, reloadKey])
+  }, [
+    active?.id,
+    active?.gameVersion,
+    active?.loader,
+    contentType,
+    source,
+    debouncedQuery,
+    category,
+    sort,
+    hasCfKey,
+    reloadKey
+  ])
 
   const loadMore = async (): Promise<void> => {
     if (!active || loadingMore) return
@@ -153,6 +298,7 @@ export default function ModsPage(): React.JSX.Element {
     try {
       const response = await window.api.searchMods({
         source,
+        contentType,
         query: debouncedQuery,
         gameVersion: active.gameVersion,
         loader: active.loader,
@@ -172,22 +318,22 @@ export default function ModsPage(): React.JSX.Element {
 
   const install = async (mod: ModResult): Promise<void> => {
     if (!active) return
-    if (vanilla) {
+    if (blockedByVanilla) {
       toast('error', 'Vanilla cannot load mods', 'Create a Fabric, Forge, NeoForge or Quilt instance.')
       return
     }
     const key = `${source}:${mod.id}`
     setInstallingId(key)
     try {
-      const response = await window.api.installMod(source, mod.id, active.id)
+      const response = await window.api.installMod(source, mod.id, active.id, undefined, contentType)
       toast(
         'success',
-        'Mod installed',
+        `${meta.capSingular} installed`,
         response.installed.length > 1
           ? `${mod.name} and ${response.installed.length - 1} dependencies were added to ${active.name}.`
           : `${mod.name} was added to ${active.name}.`
       )
-      await refreshInstalled(active.id)
+      await refreshInstalled(active.id, contentType)
     } catch (err) {
       toast('error', 'Install failed', errorText(err))
     } finally {
@@ -223,11 +369,9 @@ export default function ModsPage(): React.JSX.Element {
     return (
       <div className="page">
         <div className="empty-state" style={{ marginTop: 60 }}>
-          <div className="empty-art">
-            <Blocks />
-          </div>
+          <div className="empty-art">{meta.icon}</div>
           <h3>Create an instance first</h3>
-          <p>Mods install into an instance. Create one to start browsing.</p>
+          <p>{meta.capPlural} install into an instance. Create one to start browsing.</p>
           <button className="btn btn-primary" onClick={openCreate}>
             <Plus /> New instance
           </button>
@@ -240,11 +384,8 @@ export default function ModsPage(): React.JSX.Element {
     <div className="page">
       <div className="mods-head">
         <div>
-          <h2>Mods</h2>
-          <p>
-            One-click installs from Modrinth and CurseForge, filtered for Minecraft{' '}
-            {active.gameVersion} and {loaderLabel(active.loader)}.
-          </p>
+          <h2>{meta.title}</h2>
+          <p>{meta.subtitle(active)}</p>
         </div>
         <Select
           className="mods-instance-select"
@@ -272,7 +413,8 @@ export default function ModsPage(): React.JSX.Element {
                 <span className="eyebrow">Installing to</span>
                 <strong>{active.name}</strong>
                 <small>
-                  {active.gameVersion} · {loaderLabel(active.loader)} · {plural(installed.length, 'mod')}
+                  {active.gameVersion} · {loaderLabel(active.loader)} ·{' '}
+                  {plural(installed.length, meta.singular)}
                 </small>
               </div>
             </>
@@ -280,7 +422,7 @@ export default function ModsPage(): React.JSX.Element {
         />
       </div>
 
-      {vanilla && (
+      {blockedByVanilla && (
         <div className="notice warn" style={{ marginBottom: 15 }}>
           <TriangleAlert />
           <span style={{ flex: 1 }}>
@@ -289,6 +431,19 @@ export default function ModsPage(): React.JSX.Element {
           </span>
           <button className="btn btn-sm" onClick={openCreate}>
             <Plus /> New instance
+          </button>
+        </div>
+      )}
+
+      {contentType === 'shader' && vanilla && (
+        <div className="notice" style={{ marginBottom: 15 }}>
+          <Sparkles />
+          <span style={{ flex: 1 }}>
+            <strong>Tip for Shaders:</strong> You can install shader packs into any instance, but
+            rendering shaders in-game requires a shader mod like Iris on Fabric or NeoForge.
+          </span>
+          <button className="btn btn-sm" onClick={openCreate}>
+            <Plus /> New modded instance
           </button>
         </div>
       )}
@@ -302,7 +457,7 @@ export default function ModsPage(): React.JSX.Element {
             className={`tab ${tab === 'installed' ? 'active' : ''}`}
             onClick={() => {
               setTab('installed')
-              void refreshInstalled(active.id)
+              void refreshInstalled(active.id, contentType)
             }}
           >
             <Package /> Installed <span className="tab-count">{installed.length}</span>
@@ -337,7 +492,7 @@ export default function ModsPage(): React.JSX.Element {
             className="icon-btn"
             onClick={() => setReloadKey((value) => value + 1)}
             data-tip="Refresh"
-            aria-label="Refresh mods"
+            aria-label={`Refresh ${meta.plural}`}
           >
             <RefreshCw className={loading ? 'spin' : undefined} />
           </button>
@@ -356,7 +511,7 @@ export default function ModsPage(): React.JSX.Element {
                       className="input"
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
-                      placeholder={`Search ${source === 'modrinth' ? 'Modrinth' : 'CurseForge'} for ${active.gameVersion}…`}
+                      placeholder={`Search ${source === 'modrinth' ? 'Modrinth' : 'CurseForge'} ${meta.plural} for ${active.gameVersion}…`}
                     />
                   </div>
                   <Select
@@ -381,7 +536,7 @@ export default function ModsPage(): React.JSX.Element {
                 </div>
                 {source === 'modrinth' && (
                   <div className="category-row">
-                    {CATEGORIES.map((item) => (
+                    {meta.categories.map((item) => (
                       <button
                         key={item.value || 'all'}
                         className={`category-chip ${category === item.value ? 'active' : ''}`}
@@ -429,9 +584,10 @@ export default function ModsPage(): React.JSX.Element {
                       ) : (
                         <>
                           Showing <strong>{results.length}</strong> of{' '}
-                          <strong>{formatNumber(total)}</strong> projects for{' '}
+                          <strong>{formatNumber(total)}</strong> {meta.plural} for{' '}
                           <strong>
-                            {active.gameVersion} · {loaderLabel(active.loader)}
+                            {active.gameVersion}
+                            {meta.requiresModded ? ` · ${loaderLabel(active.loader)}` : ''}
                           </strong>
                         </>
                       )}
@@ -477,11 +633,11 @@ export default function ModsPage(): React.JSX.Element {
                             <article
                               key={mod.id}
                               className="mod-result"
-                              onClick={() => openModDetail(source, mod.id)}
+                              onClick={() => openModDetail(source, mod.id, contentType)}
                               role="button"
                               tabIndex={0}
                               onKeyDown={(event) => {
-                                if (event.key === 'Enter') openModDetail(source, mod.id)
+                                if (event.key === 'Enter') openModDetail(source, mod.id, contentType)
                               }}
                             >
                               {mod.iconUrl ? (
@@ -521,12 +677,16 @@ export default function ModsPage(): React.JSX.Element {
                                 ) : (
                                   <button
                                     className="btn btn-sm btn-accent"
-                                    disabled={installingId === key || vanilla}
+                                    disabled={installingId === key || blockedByVanilla}
                                     onClick={(event) => {
                                       event.stopPropagation()
                                       void install(mod)
                                     }}
-                                    title={vanilla ? 'Create a modded instance first' : 'Install latest version'}
+                                    title={
+                                      blockedByVanilla
+                                        ? 'Create a modded instance first'
+                                        : 'Install latest version'
+                                    }
                                   >
                                     {installingId === key ? (
                                       <LoadingIcon />
@@ -547,10 +707,11 @@ export default function ModsPage(): React.JSX.Element {
                       <div className="empty-art">
                         <SearchX />
                       </div>
-                      <h3>No mods found</h3>
+                      <h3>No {meta.plural} found</h3>
                       <p>
-                        Nothing matched “{debouncedQuery}” for Minecraft {active.gameVersion} on{' '}
-                        {active.loader}. Try a shorter search or another category.
+                        Nothing matched “{debouncedQuery}” for Minecraft {active.gameVersion}
+                        {meta.requiresModded ? ` on ${active.loader}` : ''}. Try a shorter search or
+                        another category.
                       </p>
                       <button className="btn" onClick={() => setQuery('')}>
                         Clear search
@@ -575,7 +736,9 @@ export default function ModsPage(): React.JSX.Element {
             <>
               <div className="installed-toolbar">
                 <div className="installed-summary">
-                  <strong style={{ color: 'var(--text)' }}>{plural(installed.length, 'mod')}</strong>
+                  <strong style={{ color: 'var(--text)' }}>
+                    {plural(installed.length, meta.singular)}
+                  </strong>
                   <span className="dot" />
                   <span>{enabledCount} enabled</span>
                   <span className="dot" />
@@ -593,10 +756,17 @@ export default function ModsPage(): React.JSX.Element {
                       />
                     </div>
                   </div>
-                  <button className="btn btn-sm" onClick={() => void importMods(active.id)} disabled={vanilla}>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => void importMods(active.id, contentType)}
+                    disabled={blockedByVanilla}
+                  >
                     <FolderPlus /> Add from file
                   </button>
-                  <button className="btn btn-sm" onClick={() => window.api.openModsFolder(active.id)}>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => window.api.openModsFolder(active.id, contentType)}
+                  >
                     <ExternalLink /> Open folder
                   </button>
                 </div>
@@ -619,16 +789,20 @@ export default function ModsPage(): React.JSX.Element {
                   <div className="empty-art">
                     <Package />
                   </div>
-                  <h3>No mods installed</h3>
+                  <h3>No {meta.plural} installed</h3>
                   <p>
-                    Add mods from Modrinth or CurseForge, or drop a .jar file into this instance's mods
-                    folder.
+                    Add {meta.plural} from Modrinth or CurseForge, or drop a {meta.ext} file into this
+                    instance's {meta.folderLabel} folder.
                   </p>
                   <div className="button-row">
                     <button className="btn btn-primary" onClick={() => setTab('browse')}>
-                      <Blocks /> Browse mods
+                      {meta.icon} Browse {meta.plural}
                     </button>
-                    <button className="btn" onClick={() => void importMods(active.id)} disabled={vanilla}>
+                    <button
+                      className="btn"
+                      onClick={() => void importMods(active.id, contentType)}
+                      disabled={blockedByVanilla}
+                    >
                       <FolderPlus /> Add from file
                     </button>
                   </div>
@@ -639,7 +813,7 @@ export default function ModsPage(): React.JSX.Element {
                     <SearchX />
                   </div>
                   <h3>No matches</h3>
-                  <p>No installed mod matches “{installedQuery}”.</p>
+                  <p>No installed {meta.singular} matches “{installedQuery}”.</p>
                   <button className="btn" onClick={() => setInstalledQuery('')}>
                     Clear filter
                   </button>
@@ -650,13 +824,14 @@ export default function ModsPage(): React.JSX.Element {
                     <InstalledRow
                       key={mod.id}
                       mod={mod}
+                      singular={meta.singular}
                       confirmDelete={deleteConfirm === mod.id}
                       onConfirmDelete={() => setDeleteConfirm(mod.id)}
                       onCancelDelete={() => setDeleteConfirm(null)}
-                      onToggle={() => void toggleMod(active.id, mod.id, !mod.enabled)}
+                      onToggle={() => void toggleMod(active.id, mod.id, !mod.enabled, contentType)}
                       onDelete={async () => {
                         setDeleteConfirm(null)
-                        await deleteMod(active.id, mod.id)
+                        await deleteMod(active.id, mod.id, contentType)
                       }}
                       onOpenLink={
                         mod.projectUrl ? () => window.api.openExternal(mod.projectUrl!) : undefined
@@ -685,9 +860,9 @@ export default function ModsPage(): React.JSX.Element {
               )}
               <div className="rail-cover-text">
                 <strong>{active.name}</strong>
-                <span
-                  style={{ fontSize: 9, color: 'var(--text-dim)' }}
-                >{plural(active.modCount ?? installed.length, 'mod')}</span>
+                <span style={{ fontSize: 9, color: 'var(--text-dim)' }}>
+                  {plural(installed.length, meta.singular)}
+                </span>
               </div>
             </div>
             <div className="rail-meta">
@@ -710,15 +885,18 @@ export default function ModsPage(): React.JSX.Element {
               <button className="btn" onClick={() => openDetail(active.id)}>
                 <Settings /> Instance settings
               </button>
-              <button className="btn" onClick={() => window.api.openModsFolder(active.id)}>
-                <ExternalLink /> Open mods folder
+              <button
+                className="btn"
+                onClick={() => window.api.openModsFolder(active.id, contentType)}
+              >
+                <ExternalLink /> Open {meta.folderLabel} folder
               </button>
             </div>
           </div>
 
           <div className="rail-card">
             <div className="rail-title">
-              <h4>Mod sources</h4>
+              <h4>{meta.capSingular} sources</h4>
               <span className="faint" style={{ fontSize: 8.5 }}>
                 AUTO
               </span>
@@ -751,11 +929,8 @@ export default function ModsPage(): React.JSX.Element {
             <div className="tip-icon">
               <ShieldCheck />
             </div>
-            <h4>Built-in compatibility</h4>
-            <p>
-              Results are filtered to Minecraft {active.gameVersion} and {loaderLabel(active.loader)}, so
-              everything you see here can load in {active.name}.
-            </p>
+            <h4>{meta.tipTitle}</h4>
+            <p>{meta.tipBody(active)}</p>
           </div>
         </aside>
       </div>
@@ -765,6 +940,7 @@ export default function ModsPage(): React.JSX.Element {
 
 function InstalledRow({
   mod,
+  singular,
   confirmDelete,
   onConfirmDelete,
   onCancelDelete,
@@ -773,6 +949,7 @@ function InstalledRow({
   onOpenLink
 }: {
   mod: InstalledMod
+  singular: string
   confirmDelete: boolean
   onConfirmDelete: () => void
   onCancelDelete: () => void
@@ -810,7 +987,7 @@ function InstalledRow({
         <button
           className={`switch ${mod.enabled ? 'on' : ''}`}
           onClick={onToggle}
-          aria-label={mod.enabled ? 'Disable mod' : 'Enable mod'}
+          aria-label={mod.enabled ? `Disable ${singular}` : `Enable ${singular}`}
         />
         {confirmDelete ? (
           <div className="confirm-inline">
@@ -825,8 +1002,8 @@ function InstalledRow({
           <button
             className="btn btn-sm btn-ghost installed-uninstall"
             onClick={onConfirmDelete}
-            aria-label="Uninstall mod"
-            title="Uninstall mod"
+            aria-label={`Uninstall ${singular}`}
+            title={`Uninstall ${singular}`}
           >
             <Trash2 /> Uninstall
           </button>

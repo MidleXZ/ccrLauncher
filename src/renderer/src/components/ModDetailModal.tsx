@@ -13,7 +13,7 @@ import {
   Trash2,
   TriangleAlert
 } from 'lucide-react'
-import type { ModProject } from '../../../shared/types'
+import type { ContentType, ModProject } from '../../../shared/types'
 import { useStore, useActiveInstance } from '../store'
 import { coverFor } from '../lib/covers'
 import { errorText, formatNumber, stripMarkdown, timeAgo } from '../lib/format'
@@ -22,20 +22,45 @@ import Modal from './Modal'
 import Select from './Select'
 import LoadingIcon from './LoadingIcon'
 
+const CONTENT_LABELS: Record<
+  ContentType,
+  { singular: string; cap: string; plural: string; requiresModded: boolean }
+> = {
+  mod: { singular: 'mod', cap: 'Mod', plural: 'mods', requiresModded: true },
+  shader: { singular: 'shader', cap: 'Shader', plural: 'shaders', requiresModded: false },
+  resourcepack: {
+    singular: 'resource pack',
+    cap: 'Resource pack',
+    plural: 'resource packs',
+    requiresModded: false
+  },
+  datapack: {
+    singular: 'data pack',
+    cap: 'Data pack',
+    plural: 'data packs',
+    requiresModded: false
+  }
+}
+
 export default function ModDetailModal({
   source,
-  id
+  id,
+  contentType = 'mod'
 }: {
   source: 'modrinth' | 'curseforge'
   id: string
+  contentType?: ContentType
 }): React.JSX.Element {
+  const label = CONTENT_LABELS[contentType]
   const active = useActiveInstance()
   const close = useStore((state) => state.closeModDetail)
   const setPage = useStore((state) => state.setPage)
   const toast = useStore((state) => state.toast)
   const refreshInstalled = useStore((state) => state.refreshInstalled)
   const deleteMod = useStore((state) => state.deleteMod)
-  const installed = useStore((state) => (active ? state.installed[active.id] : undefined)) ?? []
+  const contentKey = active ? `${contentType}:${active.id}` : ''
+  const installed =
+    useStore((state) => (contentKey ? state.installedByContent[contentKey] : undefined)) ?? []
 
   const [project, setProject] = useState<ModProject | null>(null)
   const [loading, setLoading] = useState(true)
@@ -47,7 +72,7 @@ export default function ModDetailModal({
 
   useEffect(() => {
     if (!active) {
-      setError('Create an instance before installing mods.')
+      setError(`Create an instance before installing ${label.plural}.`)
       setLoading(false)
       return
     }
@@ -55,8 +80,9 @@ export default function ModDetailModal({
     setLoading(true)
     setError(null)
     setProject(null)
+    void refreshInstalled(active.id, contentType)
     window.api
-      .getModProject(source, id, active.gameVersion, active.loader)
+      .getModProject(source, id, active.gameVersion, active.loader, contentType)
       .then((data) => {
         if (!alive) return
         setProject(data)
@@ -71,7 +97,7 @@ export default function ModDetailModal({
     return () => {
       alive = false
     }
-  }, [source, id, active?.id, active?.gameVersion, active?.loader])
+  }, [source, id, contentType, active?.id, active?.gameVersion, active?.loader, refreshInstalled, label.plural])
 
   const installedRecord = useMemo(() => {
     if (!project) return undefined
@@ -89,22 +115,28 @@ export default function ModDetailModal({
 
   const install = async (): Promise<void> => {
     if (!active || !project) return
-    if (active.loader === 'vanilla') {
+    if (label.requiresModded && active.loader === 'vanilla') {
       toast('error', 'No mod loader', 'Vanilla instances cannot load mods. Create a modded instance first.')
       return
     }
     setInstalling(true)
     try {
-      const result = await window.api.installMod(source, id, active.id, selectedVersion || undefined)
+      const result = await window.api.installMod(
+        source,
+        id,
+        active.id,
+        selectedVersion || undefined,
+        contentType
+      )
       const count = result.installed.length
       toast(
         'success',
-        installedRecord ? 'Mod updated' : 'Mod installed',
+        installedRecord ? `${label.cap} updated` : `${label.cap} installed`,
         count > 1
           ? `${project.result.name} and ${count - 1} required dependenc${count === 2 ? 'y' : 'ies'} added to ${active.name}.`
           : `${project.result.name} is ready in ${active.name}.`
       )
-      await refreshInstalled(active.id)
+      await refreshInstalled(active.id, contentType)
     } catch (err) {
       toast('error', 'Install failed', errorText(err))
     } finally {
@@ -115,8 +147,8 @@ export default function ModDetailModal({
   const uninstall = async (): Promise<void> => {
     if (!active || !installedRecord) return
     setUninstalling(true)
-    await deleteMod(active.id, installedRecord.id)
-    await refreshInstalled(active.id)
+    await deleteMod(active.id, installedRecord.id, contentType)
+    await refreshInstalled(active.id, contentType)
     setUninstalling(false)
     setConfirmUninstall(false)
   }
@@ -187,7 +219,7 @@ export default function ModDetailModal({
   const mod = project.result
   const description = stripMarkdown(project.body || project.description, 2600)
   const selected = project.versions.find((version) => version.id === selectedVersion)
-  const vanilla = active.loader === 'vanilla'
+  const blockedByVanilla = label.requiresModded && active.loader === 'vanilla'
   const instanceCover = coverFor(active.gameVersion)
 
   return (
@@ -243,7 +275,7 @@ export default function ModDetailModal({
         <div className="mod-detail-layout">
           <div>
             <div className="detail-section-title">
-              <h3>About this mod</h3>
+              <h3>About this {label.singular}</h3>
               <span className="faint" style={{ fontSize: 9.5 }}>
                 {project.versions.length > 0
                   ? `${project.versions.length} compatible file${project.versions.length === 1 ? '' : 's'}`
@@ -321,7 +353,7 @@ export default function ModDetailModal({
                 </div>
               </div>
 
-              {vanilla ? (
+              {blockedByVanilla ? (
                 <div className="notice warn" style={{ fontSize: 10, padding: 9 }}>
                   <TriangleAlert />
                   <span>Vanilla can't load mods. Create a modded instance first.</span>
@@ -359,7 +391,11 @@ export default function ModDetailModal({
                     ) : (
                       <Download />
                     )}
-                    {installing ? 'Installing…' : installedRecord ? 'Reinstall' : 'Install mod'}
+                    {installing
+                      ? 'Installing…'
+                      : installedRecord
+                        ? 'Reinstall'
+                        : `Install ${label.singular}`}
                   </button>
                   {installedRecord && (
                     confirmUninstall ? (
@@ -389,12 +425,14 @@ export default function ModDetailModal({
                         onClick={() => setConfirmUninstall(true)}
                         disabled={installing}
                       >
-                        <Trash2 /> Uninstall mod
+                        <Trash2 /> Uninstall {label.singular}
                       </button>
                     )
                   )}
                   <div className="faint" style={{ fontSize: 8.5, lineHeight: 1.5, textAlign: 'center' }}>
-                    Required dependencies install automatically.
+                    {contentType === 'mod'
+                      ? 'Required dependencies install automatically.'
+                      : `Installs directly into ${active.name}.`}
                   </div>
                 </>
               )}
@@ -441,8 +479,8 @@ export default function ModDetailModal({
               </div>
               <h4>Safe by design</h4>
               <p>
-                CCR downloads files directly from the official Modrinth and CurseForge APIs. Mods stay in
-                the selected instance folder.
+                CCR downloads files directly from the official Modrinth and CurseForge APIs.{' '}
+                {label.cap}s stay in the selected instance folder.
               </p>
             </div>
           </div>

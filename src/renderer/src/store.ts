@@ -3,6 +3,7 @@ import type {
   AppConfig,
   AuthState,
   BootstrapData,
+  ContentType,
   CreateInstanceInput,
   GameVersion,
   Instance,
@@ -16,7 +17,21 @@ import type {
 } from '../../shared/types'
 import { errorText } from './lib/format'
 
-export type Page = 'home' | 'instances' | 'mods' | 'settings'
+export type Page =
+  | 'home'
+  | 'instances'
+  | 'mods'
+  | 'shaders'
+  | 'resourcepacks'
+  | 'datapacks'
+  | 'settings'
+
+const CONTENT_NOUNS: Record<ContentType, { singular: string; cap: string; plural: string }> = {
+  mod: { singular: 'mod', cap: 'Mod', plural: 'mods' },
+  shader: { singular: 'shader', cap: 'Shader', plural: 'shaders' },
+  resourcepack: { singular: 'resource pack', cap: 'Resource pack', plural: 'resource packs' },
+  datapack: { singular: 'data pack', cap: 'Data pack', plural: 'data packs' }
+}
 
 export interface Toast {
   id: string
@@ -29,7 +44,7 @@ interface UIState {
   page: Page
   createInstanceOpen: boolean
   instanceDetailId: string | null
-  modDetail: { source: 'modrinth' | 'curseforge'; id: string } | null
+  modDetail: { source: 'modrinth' | 'curseforge'; id: string; contentType: ContentType } | null
   downloadsOpen: boolean
   logOpen: boolean
 }
@@ -47,6 +62,8 @@ interface LauncherState {
   toasts: Toast[]
   installed: Record<string, InstalledMod[]>
   installedLoaded: Record<string, boolean>
+  installedByContent: Record<string, InstalledMod[]>
+  installedByContentLoaded: Record<string, boolean>
   launch: LaunchState
   launchingId: string | null
   logs: LogLine[]
@@ -68,10 +85,10 @@ interface LauncherState {
   deleteInstance(id: string): Promise<void>
   duplicateInstance(id: string): Promise<Instance>
 
-  refreshInstalled(instanceId?: string): Promise<InstalledMod[]>
-  toggleMod(instanceId: string, modId: string, enabled: boolean): Promise<void>
-  deleteMod(instanceId: string, modId: string): Promise<void>
-  importMods(instanceId: string): Promise<void>
+  refreshInstalled(instanceId?: string, contentType?: ContentType): Promise<InstalledMod[]>
+  toggleMod(instanceId: string, modId: string, enabled: boolean, contentType?: ContentType): Promise<void>
+  deleteMod(instanceId: string, modId: string, contentType?: ContentType): Promise<void>
+  importMods(instanceId: string, contentType?: ContentType): Promise<void>
   launchInstance(id: string): Promise<void>
   stopGame(): Promise<void>
 
@@ -85,7 +102,7 @@ interface LauncherState {
   closeCreateInstance(): void
   openInstanceDetail(id: string): void
   closeInstanceDetail(): void
-  openModDetail(source: 'modrinth' | 'curseforge', id: string): void
+  openModDetail(source: 'modrinth' | 'curseforge', id: string, contentType?: ContentType): void
   closeModDetail(): void
   setDownloadsOpen(open: boolean): void
   setLogOpen(open: boolean): void
@@ -122,6 +139,8 @@ export const useStore = create<LauncherState>((set, get) => ({
   toasts: [],
   installed: {},
   installedLoaded: {},
+  installedByContent: {},
+  installedByContentLoaded: {},
   launch: defaultLaunch,
   launchingId: null,
   logs: [],
@@ -300,49 +319,70 @@ export const useStore = create<LauncherState>((set, get) => ({
     return copy
   },
 
-  async refreshInstalled(instanceId) {
+  async refreshInstalled(instanceId, contentType = 'mod') {
     const id = instanceId ?? activeId(get().config)
     if (!id) return []
+    const key = `${contentType}:${id}`
     try {
-      const mods = await window.api.installedMods(id)
+      const items = await window.api.installedMods(id, contentType)
       set((state) => ({
-        installed: { ...state.installed, [id]: mods },
-        installedLoaded: { ...state.installedLoaded, [id]: true }
+        installed: contentType === 'mod' ? { ...state.installed, [id]: items } : state.installed,
+        installedLoaded:
+          contentType === 'mod' ? { ...state.installedLoaded, [id]: true } : state.installedLoaded,
+        installedByContent: { ...state.installedByContent, [key]: items },
+        installedByContentLoaded: { ...state.installedByContentLoaded, [key]: true }
       }))
-      return mods
+      return items
     } catch {
       set((state) => ({
-        installedLoaded: { ...state.installedLoaded, [id]: true }
+        installedLoaded:
+          contentType === 'mod' ? { ...state.installedLoaded, [id]: true } : state.installedLoaded,
+        installedByContentLoaded: { ...state.installedByContentLoaded, [key]: true }
       }))
       return []
     }
   },
 
-  async toggleMod(instanceId, modId, enabled) {
+  async toggleMod(instanceId, modId, enabled, contentType = 'mod') {
+    const noun = CONTENT_NOUNS[contentType]
+    const key = `${contentType}:${instanceId}`
     try {
-      const mods = await window.api.toggleMod(instanceId, modId, enabled)
-      set((state) => ({ installed: { ...state.installed, [instanceId]: mods } }))
-      get().toast('success', enabled ? 'Mod enabled' : 'Mod disabled')
+      const items = await window.api.toggleMod(instanceId, modId, enabled, contentType)
+      set((state) => ({
+        installed: contentType === 'mod' ? { ...state.installed, [instanceId]: items } : state.installed,
+        installedByContent: { ...state.installedByContent, [key]: items }
+      }))
+      get().toast('success', enabled ? `${noun.cap} enabled` : `${noun.cap} disabled`)
     } catch (error) {
-      get().toast('error', 'Could not update mod', errorText(error))
+      get().toast('error', `Could not update ${noun.singular}`, errorText(error))
     }
   },
 
-  async deleteMod(instanceId, modId) {
+  async deleteMod(instanceId, modId, contentType = 'mod') {
+    const noun = CONTENT_NOUNS[contentType]
+    const key = `${contentType}:${instanceId}`
     try {
-      const mods = await window.api.deleteMod(instanceId, modId)
-      set((state) => ({ installed: { ...state.installed, [instanceId]: mods } }))
-      get().toast('success', 'Mod removed')
+      const items = await window.api.deleteMod(instanceId, modId, contentType)
+      set((state) => ({
+        installed: contentType === 'mod' ? { ...state.installed, [instanceId]: items } : state.installed,
+        installedByContent: { ...state.installedByContent, [key]: items }
+      }))
+      get().toast('success', `${noun.cap} removed`)
     } catch (error) {
-      get().toast('error', 'Could not remove mod', errorText(error))
+      get().toast('error', `Could not remove ${noun.singular}`, errorText(error))
     }
   },
 
-  async importMods(instanceId) {
+  async importMods(instanceId, contentType = 'mod') {
+    const noun = CONTENT_NOUNS[contentType]
+    const key = `${contentType}:${instanceId}`
     try {
-      const mods = await window.api.importMods(instanceId)
-      set((state) => ({ installed: { ...state.installed, [instanceId]: mods } }))
-      get().toast('success', 'Add from file', 'Your mods folder is up to date.')
+      const items = await window.api.importMods(instanceId, contentType)
+      set((state) => ({
+        installed: contentType === 'mod' ? { ...state.installed, [instanceId]: items } : state.installed,
+        installedByContent: { ...state.installedByContent, [key]: items }
+      }))
+      get().toast('success', 'Add from file', `Your ${noun.plural} folder is up to date.`)
     } catch (error) {
       get().toast('error', 'Import failed', errorText(error))
     }
@@ -449,8 +489,8 @@ export const useStore = create<LauncherState>((set, get) => ({
   closeInstanceDetail() {
     set((state) => ({ ui: { ...state.ui, instanceDetailId: null } }))
   },
-  openModDetail(source, id) {
-    set((state) => ({ ui: { ...state.ui, modDetail: { source, id } } }))
+  openModDetail(source, id, contentType = 'mod') {
+    set((state) => ({ ui: { ...state.ui, modDetail: { source, id, contentType } } }))
   },
   closeModDetail() {
     set((state) => ({ ui: { ...state.ui, modDetail: null } }))

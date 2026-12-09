@@ -1,4 +1,5 @@
 import type {
+  ContentType,
   LoaderKind,
   ModFile,
   ModProject,
@@ -119,10 +120,15 @@ export class ModrinthService {
   private authorCache = new Map<string, string>()
 
   async search(query: ModSearchQuery): Promise<{ results: ModResult[]; total: number }> {
-    const facets: string[][] = [['project_type:mod']]
+    const contentType: ContentType = query.contentType ?? 'mod'
+    const facets: string[][] = [[`project_type:${contentType}`]]
     if (query.gameVersion) facets.push([`versions:${query.gameVersion}`])
-    if (query.loader !== 'vanilla') facets.push([`categories:${query.loader}`])
-    if (query.category && CATEGORY_MAP[query.category]) facets.push([`categories:${query.category}`])
+    if (contentType === 'mod' && query.loader !== 'vanilla') {
+      facets.push([`categories:${query.loader}`])
+    }
+    if (query.category && (contentType !== 'mod' || CATEGORY_MAP[query.category] || query.category)) {
+      facets.push([`categories:${query.category}`])
+    }
     const params = new URLSearchParams({
       query: query.query ?? '',
       limit: String(query.limit ?? 20),
@@ -132,15 +138,15 @@ export class ModrinthService {
     })
     const data = await fetchJson<SearchResponse>(`${API}/search?${params.toString()}`)
     return {
-      results: data.hits.map((hit) => this.mapHit(hit)),
+      results: data.hits.map((hit) => this.mapHit(hit, contentType)),
       total: data.total_hits
     }
   }
 
-  async featured(gameVersion: string, loader: LoaderKind): Promise<ModResult[]> {
-    const facets: string[][] = [['project_type:mod']]
+  async featured(gameVersion: string, loader: LoaderKind, contentType: ContentType = 'mod'): Promise<ModResult[]> {
+    const facets: string[][] = [[`project_type:${contentType}`]]
     if (gameVersion) facets.push([`versions:${gameVersion}`])
-    if (loader !== 'vanilla') facets.push([`categories:${loader}`])
+    if (contentType === 'mod' && loader !== 'vanilla') facets.push([`categories:${loader}`])
     const params = new URLSearchParams({
       query: '',
       limit: '4',
@@ -149,26 +155,29 @@ export class ModrinthService {
       facets: JSON.stringify(facets)
     })
     const data = await fetchJson<SearchResponse>(`${API}/search?${params.toString()}`)
-    return data.hits.map((hit) => ({ ...this.mapHit(hit), featured: true }))
+    return data.hits.map((hit) => ({ ...this.mapHit(hit, contentType), featured: true }))
   }
 
   async getProject(
     id: string,
     gameVersion: string,
     loader: LoaderKind,
-    descriptionOnly = false
+    descriptionOnly = false,
+    contentType: ContentType = 'mod'
   ): Promise<ModProject> {
     const project = await fetchJson<ProjectResponse>(`${API}/project/${encodeURIComponent(id)}`)
     const [author, versions] = await Promise.all([
       this.teamAuthor(project.team),
       descriptionOnly
         ? Promise.resolve([] as ModFile[])
-        : this.getVersions(id, gameVersion, loader).then((files) => files.slice(0, 30))
+        : this.getVersions(id, gameVersion, loader, contentType).then((files) => files.slice(0, 30))
     ])
+    const projectUrl = `https://modrinth.com/${contentType}/${project.slug}`
     return {
       result: {
         id: project.id,
         source: 'modrinth',
+        contentType,
         name: project.title,
         slug: project.slug,
         author,
@@ -180,12 +189,12 @@ export class ModrinthService {
         loaders: project.loaders,
         gameVersions: project.game_versions,
         updatedAt: project.date_modified,
-        projectUrl: `https://modrinth.com/mod/${project.slug}`
+        projectUrl
       },
       description: project.description,
       body: project.body,
       gallery: (project.gallery ?? []).map((g) => g.url),
-      websiteUrl: `https://modrinth.com/mod/${project.slug}`,
+      websiteUrl: projectUrl,
       sourceUrl: project.source_url ?? project.issues_url ?? undefined,
       versions
     }
@@ -202,15 +211,48 @@ export class ModrinthService {
     }
   }
 
-  async getVersions(projectId: string, gameVersion: string, loader: LoaderKind): Promise<ModFile[]> {
+  private async fetchRawVersions(
+    projectId: string,
+    gameVersion?: string,
+    loaderFilter?: string
+  ): Promise<VersionResponse[]> {
     const params = new URLSearchParams()
     if (gameVersion) params.set('game_versions', JSON.stringify([gameVersion]))
-    if (loader !== 'vanilla') params.set('loaders', JSON.stringify([loader]))
+    if (loaderFilter) params.set('loaders', JSON.stringify([loaderFilter]))
     const url = `${API}/project/${encodeURIComponent(projectId)}/version${
       params.size ? `?${params.toString()}` : ''
     }`
-    const versions = await fetchJson<VersionResponse[]>(url)
-    return versions.map((v) => this.mapVersion(v))
+    return fetchJson<VersionResponse[]>(url)
+  }
+
+  async getVersions(
+    projectId: string,
+    gameVersion: string,
+    loader: LoaderKind,
+    contentType: ContentType = 'mod'
+  ): Promise<ModFile[]> {
+    let versions: VersionResponse[] = []
+    if (contentType === 'mod') {
+      versions = await this.fetchRawVersions(
+        projectId,
+        gameVersion || undefined,
+        loader !== 'vanilla' ? loader : undefined
+      )
+    } else if (contentType === 'datapack') {
+      versions = await this.fetchRawVersions(projectId, gameVersion || undefined, 'datapack')
+      if (versions.length === 0 && gameVersion) {
+        versions = await this.fetchRawVersions(projectId, undefined, 'datapack')
+      }
+      if (versions.length === 0) {
+        versions = await this.fetchRawVersions(projectId, gameVersion || undefined, undefined)
+      }
+    } else {
+      versions = await this.fetchRawVersions(projectId, gameVersion || undefined, undefined)
+      if (versions.length === 0 && gameVersion) {
+        versions = await this.fetchRawVersions(projectId, undefined, undefined)
+      }
+    }
+    return versions.map((v) => this.mapVersion(v, contentType))
   }
 
   async getVersion(versionId: string): Promise<VersionResponse> {
@@ -221,7 +263,8 @@ export class ModrinthService {
     projectId: string,
     gameVersion: string,
     loader: LoaderKind,
-    versionId?: string
+    versionId?: string,
+    contentType: ContentType = 'mod'
   ): Promise<{ version: VersionResponse; file: VersionFile }> {
     if (versionId) {
       const version = await this.getVersion(versionId)
@@ -229,11 +272,13 @@ export class ModrinthService {
       if (!file) throw new Error('This Modrinth version has no downloadable file.')
       return { version, file }
     }
-    const versions = await this.getVersions(projectId, gameVersion, loader)
+    const versions = await this.getVersions(projectId, gameVersion, loader, contentType)
     const version = versions[0]
     if (!version) {
       throw new Error(
-        `No compatible version found for Minecraft ${gameVersion} on ${loader}. Try another project.`
+        contentType === 'mod'
+          ? `No compatible version found for Minecraft ${gameVersion} on ${loader}. Try another project.`
+          : `No compatible version found for Minecraft ${gameVersion}. Try another project.`
       )
     }
     const raw = await this.getVersion(version.id)
@@ -260,12 +305,13 @@ export class ModrinthService {
     }
   }
 
-  mapVersion(v: VersionResponse): ModFile {
+  mapVersion(v: VersionResponse, contentType: ContentType = 'mod'): ModFile {
     const file = v.files.find((f) => f.primary) ?? v.files[0]
+    const ext = contentType === 'mod' ? '.jar' : '.zip'
     return {
       id: v.id,
       name: v.name,
-      fileName: file?.filename ?? `${v.project_id}-${v.version_number}.jar`,
+      fileName: file?.filename ?? `${v.project_id}-${v.version_number}${ext}`,
       url: file?.url,
       size: file?.size ?? 0,
       gameVersions: v.game_versions,
@@ -283,10 +329,17 @@ export class ModrinthService {
     }
   }
 
-  private mapHit(hit: SearchHit): ModResult {
+  private mapHit(hit: SearchHit, contentType: ContentType = 'mod'): ModResult {
+    const allowedLoaders =
+      contentType === 'mod'
+        ? ['fabric', 'forge', 'neoforge', 'quilt']
+        : contentType === 'shader'
+          ? ['iris', 'optifine', 'canvas']
+          : []
     return {
       id: hit.project_id,
       source: 'modrinth',
+      contentType,
       name: hit.title,
       slug: hit.slug,
       author: hit.author ?? 'Community',
@@ -295,10 +348,10 @@ export class ModrinthService {
       downloads: hit.downloads,
       follows: hit.follows,
       categories: hit.categories ?? [],
-      loaders: hit.categories?.filter((c) => ['fabric', 'forge', 'neoforge', 'quilt'].includes(c)) ?? [],
+      loaders: hit.categories?.filter((c) => allowedLoaders.includes(c)) ?? [],
       gameVersions: hit.versions ?? [],
       updatedAt: hit.date_modified,
-      projectUrl: `https://modrinth.com/mod/${hit.slug}`
+      projectUrl: `https://modrinth.com/${contentType}/${hit.slug}`
     }
   }
 }
