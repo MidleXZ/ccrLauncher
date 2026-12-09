@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "description": "CCR Launcher — a modern Minecraft launcher with instances, Fabric/Forge/NeoForge/Quilt and one-click mods from Modrinth and CurseForge.",
   "main": "./out/main/index.js",
-  "author": "MidleXZ Productions",
+  "author": {
+    "name": "MidleXZ Productions",
+    "email": "gethmiller@gmail.com"
+  },
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
