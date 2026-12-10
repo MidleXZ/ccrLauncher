@@ -19,6 +19,8 @@ import { useStore } from '../store'
 import { coverFor } from '../lib/covers'
 import { formatPlaytime, loaderLabel, plural, timeAgo, errorText } from '../lib/format'
 import { playLaunchSound } from '../lib/sounds'
+import LiquidSlider from './LiquidSlider'
+import LiquidSwitch from './LiquidSwitch'
 import LoaderBadge from './LoaderBadge'
 import Modal from './Modal'
 import LoadingIcon from './LoadingIcon'
@@ -341,23 +343,16 @@ export default function InstanceDetailModal({ instanceId }: { instanceId: string
                   <span>Minimum</span>
                   <strong>{(memoryMin / 1024).toFixed(1)} GB</strong>
                 </div>
-                <input
-                  type="range"
-                  className="range"
+                <LiquidSlider
                   min={512}
                   max={4096}
                   step={512}
                   value={memoryMin}
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
+                  onChange={(next) => {
                     setMemoryMin(next)
                     if (memoryMax < next + 512) setMemoryMax(next + 512)
                   }}
-                  style={
-                    {
-                      '--range-progress': `${((memoryMin - 512) / (4096 - 512)) * 100}%`
-                    } as React.CSSProperties
-                  }
+                  ariaLabel="Minimum memory in megabytes"
                 />
               </div>
               <div className="slider-block">
@@ -365,23 +360,16 @@ export default function InstanceDetailModal({ instanceId }: { instanceId: string
                   <span>Maximum</span>
                   <strong>{(memoryMax / 1024).toFixed(0)} GB</strong>
                 </div>
-                <input
-                  type="range"
-                  className="range"
+                <LiquidSlider
                   min={1024}
                   max={16384}
                   step={1024}
                   value={memoryMax}
-                  onChange={(event) => {
-                    const next = Number(event.target.value)
+                  onChange={(next) => {
                     setMemoryMax(next)
                     if (memoryMin > next - 512) setMemoryMin(Math.max(512, next - 512))
                   }}
-                  style={
-                    {
-                      '--range-progress': `${((memoryMax - 1024) / (16384 - 1024)) * 100}%`
-                    } as React.CSSProperties
-                  }
+                  ariaLabel="Maximum memory in megabytes"
                 />
               </div>
             </div>
@@ -492,10 +480,11 @@ export default function InstanceDetailModal({ instanceId }: { instanceId: string
                         {mod.fileName} {mod.versionNumber ? `· ${mod.versionNumber}` : ''}
                       </p>
                     </div>
-                    <button
-                      className={`switch ${mod.enabled ? 'on' : ''}`}
-                      onClick={() => void toggleMod(instance.id, mod.id, !mod.enabled)}
-                      aria-label={mod.enabled ? 'Disable mod' : 'Enable mod'}
+                    <LiquidSwitch
+                      checked={mod.enabled}
+                      onChange={(next) => void toggleMod(instance.id, mod.id, next)}
+                      ariaLabel={mod.enabled ? 'Disable mod' : 'Enable mod'}
+                      size="sm"
                     />
                   </div>
                 ))}

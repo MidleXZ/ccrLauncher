@@ -3,6 +3,7 @@ import { Minus, ShieldCheck, Square, UserRound, X } from 'lucide-react'
 import { useStore } from '../store'
 import BackgroundVideo from '../components/BackgroundVideo'
 import BrandMark from '../components/BrandMark'
+import LiquidGlassFrame from '../components/LiquidGlassFrame'
 import MicrosoftSignIn from '../components/MicrosoftSignIn'
 
 type Choice = 'online' | 'offline' | null
@@ -45,7 +46,7 @@ export default function OnboardingPage(): React.JSX.Element {
         </div>
       </div>
 
-      <div className="onboarding-card">
+      <LiquidGlassFrame className="onboarding-card" variant="card">
         <header className="onboarding-head">
           <BrandMark className="onboarding-brand" />
           <span className="onboarding-kicker">Welcome to ccrLauncher</span>
@@ -118,7 +119,7 @@ export default function OnboardingPage(): React.JSX.Element {
             </div>
           </form>
         )}
-      </div>
+      </LiquidGlassFrame>
     </div>
   )
 }

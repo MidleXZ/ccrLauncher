@@ -26,6 +26,7 @@ import {
   relativeDateLabel,
   timeAgo
 } from '../lib/format'
+import LiquidGlassFrame from '../components/LiquidGlassFrame'
 import MinecraftAvatar from '../components/MinecraftAvatar'
 import LoaderBadge from '../components/LoaderBadge'
 import LoadingIcon from '../components/LoadingIcon'
@@ -149,7 +150,7 @@ export default function HomePage(): React.JSX.Element {
       </div>
 
       <div className="home-grid">
-        <section className="hero">
+        <LiquidGlassFrame as="section" className="hero" variant="bare">
           <div className="hero-media">
             {cover ? (
               <img src={cover} alt="" />
@@ -223,7 +224,7 @@ export default function HomePage(): React.JSX.Element {
               </button>
             </div>
           </div>
-        </section>
+        </LiquidGlassFrame>
 
         <aside className="hero-aside">
           <div className="profile-card panel">

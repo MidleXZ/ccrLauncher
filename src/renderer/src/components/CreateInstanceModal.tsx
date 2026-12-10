@@ -17,6 +17,8 @@ import { useStore } from '../store'
 import { errorText } from '../lib/format'
 import { variantImageFor } from '../lib/covers'
 import { ONECLIENT_MODS } from '../lib/oneclient'
+import LiquidSlider from './LiquidSlider'
+import LiquidSwitch from './LiquidSwitch'
 import Modal from './Modal'
 import Select from './Select'
 import LoadingIcon from './LoadingIcon'
@@ -400,19 +402,13 @@ export default function CreateInstanceModal(): React.JSX.Element | null {
                     Maximum memory
                     <strong style={{ color: 'var(--text-dim)' }}>{(memoryMaxMb / 1024).toFixed(0)} GB</strong>
                   </label>
-                  <input
-                    type="range"
-                    className="range"
+                  <LiquidSlider
                     min={2048}
                     max={16384}
                     step={1024}
                     value={memoryMaxMb}
-                    onChange={(event) => setMemoryMaxMb(Number(event.target.value))}
-                    style={
-                      {
-                        '--range-progress': `${((memoryMaxMb - 2048) / (16384 - 2048)) * 100}%`
-                      } as React.CSSProperties
-                    }
+                    onChange={setMemoryMaxMb}
+                    ariaLabel="Maximum memory in megabytes"
                   />
                   <div className="faint" style={{ fontSize: 9.5 }}>
                     4 GB is a good starting point for modded play. You can change this later.
@@ -434,13 +430,11 @@ export default function CreateInstanceModal(): React.JSX.Element | null {
                       utilities. They install right after the instance is created.
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className={`switch ${oneClientOn ? 'on' : ''}`}
-                    onClick={() => setOneClientEnabled((value) => !value)}
+                  <LiquidSwitch
+                    checked={oneClientOn}
+                    onChange={setOneClientEnabled}
                     disabled={!fabric}
-                    aria-label="Install OneClient mods"
-                    aria-pressed={oneClientOn}
+                    ariaLabel="Install OneClient mods"
                   />
                 </div>
 

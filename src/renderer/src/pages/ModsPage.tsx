@@ -36,6 +36,7 @@ import {
 } from '../lib/format'
 import { coverFor } from '../lib/covers'
 import { playLaunchSound } from '../lib/sounds'
+import LiquidSwitch from '../components/LiquidSwitch'
 import LoaderBadge from '../components/LoaderBadge'
 import Select from '../components/Select'
 import LoadingIcon from '../components/LoadingIcon'
@@ -984,10 +985,11 @@ function InstalledRow({
             <ExternalLink />
           </button>
         )}
-        <button
-          className={`switch ${mod.enabled ? 'on' : ''}`}
-          onClick={onToggle}
-          aria-label={mod.enabled ? `Disable ${singular}` : `Enable ${singular}`}
+        <LiquidSwitch
+          checked={mod.enabled}
+          onChange={onToggle}
+          ariaLabel={mod.enabled ? `Disable ${singular}` : `Enable ${singular}`}
+          size="sm"
         />
         {confirmDelete ? (
           <div className="confirm-inline">

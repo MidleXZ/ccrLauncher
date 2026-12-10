@@ -24,6 +24,8 @@ import {
 import type { AccentName, JavaInfo } from '../../../shared/types'
 import { useStore } from '../store'
 import { errorText } from '../lib/format'
+import LiquidSlider from '../components/LiquidSlider'
+import LiquidSwitch from '../components/LiquidSwitch'
 import MinecraftAvatar from '../components/MinecraftAvatar'
 import MicrosoftSignIn from '../components/MicrosoftSignIn'
 import LoadingIcon from '../components/LoadingIcon'
@@ -42,10 +44,6 @@ const MEMORY_STEP = 256
 
 function gb(mb: number): string {
   return (mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)
-}
-
-function sliderProgress(value: number, min: number, max: number): string {
-  return `${Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100))}%`
 }
 
 interface AboutInfo {
@@ -435,19 +433,14 @@ export default function SettingsPage(): React.JSX.Element {
               <span>Minimum</span>
               <strong>{gb(minMb)} GB</strong>
             </div>
-            <input
-              className="range"
-              type="range"
+            <LiquidSlider
               min={MEMORY_MIN}
               max={MEMORY_MAX}
               step={MEMORY_STEP}
               value={minMb}
-              style={{ '--range-progress': sliderProgress(minMb, MEMORY_MIN, MEMORY_MAX) } as React.CSSProperties}
-              onChange={(event) => setMinMb(Number(event.target.value))}
-              onPointerUp={() => void commitMemory()}
-              onKeyUp={() => void commitMemory()}
-              onBlur={() => void commitMemory()}
-              aria-label="Minimum memory in megabytes"
+              onChange={setMinMb}
+              onCommit={() => void commitMemory()}
+              ariaLabel="Minimum memory in megabytes"
             />
           </div>
 
@@ -456,19 +449,14 @@ export default function SettingsPage(): React.JSX.Element {
               <span>Maximum</span>
               <strong>{gb(maxMb)} GB</strong>
             </div>
-            <input
-              className="range"
-              type="range"
+            <LiquidSlider
               min={MEMORY_MIN + MEMORY_STEP}
               max={MEMORY_MAX}
               step={MEMORY_STEP}
               value={maxMb}
-              style={{ '--range-progress': sliderProgress(maxMb, MEMORY_MIN, MEMORY_MAX) } as React.CSSProperties}
-              onChange={(event) => setMaxMb(Number(event.target.value))}
-              onPointerUp={() => void commitMemory()}
-              onKeyUp={() => void commitMemory()}
-              onBlur={() => void commitMemory()}
-              aria-label="Maximum memory in megabytes"
+              onChange={setMaxMb}
+              onCommit={() => void commitMemory()}
+              ariaLabel="Maximum memory in megabytes"
             />
           </div>
 
@@ -660,12 +648,10 @@ export default function SettingsPage(): React.JSX.Element {
               <strong>Show snapshots</strong>
               <p>Include experimental Minecraft versions when creating instances.</p>
             </div>
-            <button
-              className={`switch ${settings?.showSnapshots ? 'on' : ''}`}
-              role="switch"
-              aria-checked={!!settings?.showSnapshots}
-              aria-label="Show snapshots"
-              onClick={() => void toggleSetting('showSnapshots', !settings?.showSnapshots)}
+            <LiquidSwitch
+              checked={!!settings?.showSnapshots}
+              ariaLabel="Show snapshots"
+              onChange={(next) => void toggleSetting('showSnapshots', next)}
             />
           </div>
 
@@ -674,14 +660,10 @@ export default function SettingsPage(): React.JSX.Element {
               <strong>Close launcher on play</strong>
               <p>Hide the launcher once Minecraft starts to save memory.</p>
             </div>
-            <button
-              className={`switch ${settings?.closeLauncherOnPlay ? 'on' : ''}`}
-              role="switch"
-              aria-checked={!!settings?.closeLauncherOnPlay}
-              aria-label="Close launcher on play"
-              onClick={() =>
-                void toggleSetting('closeLauncherOnPlay', !settings?.closeLauncherOnPlay)
-              }
+            <LiquidSwitch
+              checked={!!settings?.closeLauncherOnPlay}
+              ariaLabel="Close launcher on play"
+              onChange={(next) => void toggleSetting('closeLauncherOnPlay', next)}
             />
           </div>
         </section>
