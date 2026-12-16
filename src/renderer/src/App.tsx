@@ -5,8 +5,6 @@ import { playButtonTap } from './lib/sounds'
 import BackgroundMusic from './components/BackgroundMusic'
 import BackgroundVideo from './components/BackgroundVideo'
 import BrandMark from './components/BrandMark'
-import LiquidDefs from './components/LiquidDefs'
-import LiquidGlassFrame from './components/LiquidGlassFrame'
 import Sidebar from './components/Sidebar'
 import TopBar from './components/TopBar'
 import TaskDrawer from './components/TaskDrawer'
@@ -58,30 +56,28 @@ export default function App(): React.JSX.Element {
       <div className="splash">
         <BackgroundVideo />
         <div className="background-shade" />
-        <LiquidGlassFrame className="splash-card" variant="card">
-          <div className="splash-inner">
-            <BrandMark />
-            <div className="splash-word">ccrLauncher</div>
-            {bootstrapError ? (
-              <>
-                <div className="splash-sub" style={{ color: 'var(--red)' }}>
-                  Could not start the launcher
-                </div>
-                <p className="splash-error">{bootstrapError}</p>
-                <button className="btn btn-accent" onClick={() => void retryBootstrap()}>
-                  <RefreshCw /> Try again
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="splash-sub">
-                  {initialized ? 'Preparing your library' : 'Starting up'}
-                </div>
-                <div className="splash-line" />
-              </>
-            )}
-          </div>
-        </LiquidGlassFrame>
+        <div className="splash-inner">
+          <BrandMark />
+          <div className="splash-word">ccrLauncher</div>
+          {bootstrapError ? (
+            <>
+              <div className="splash-sub" style={{ color: 'var(--red)' }}>
+                Could not start the launcher
+              </div>
+              <p className="splash-error">{bootstrapError}</p>
+              <button className="btn btn-accent" onClick={() => void retryBootstrap()}>
+                <RefreshCw /> Try again
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="splash-sub">
+                {initialized ? 'Preparing your library' : 'Starting up'}
+              </div>
+              <div className="splash-line" />
+            </>
+          )}
+        </div>
       </div>
     )
   } else if (!config.onboarded) {
@@ -91,7 +87,7 @@ export default function App(): React.JSX.Element {
       <div className="app">
         <BackgroundVideo />
         <div className="background-shade" />
-        <div className="app-aurora" />
+        <div className="app-ambient" />
         <div className="app-grain" />
 
         <div className="app-shell">
@@ -128,7 +124,6 @@ export default function App(): React.JSX.Element {
 
   return (
     <>
-      <LiquidDefs />
       <BackgroundMusic />
       {content}
     </>

@@ -1,66 +1,15 @@
-import {
-  Blocks,
-  ChevronDown,
-  Database,
-  DownloadCloud,
-  Home,
-  Layers,
-  Minus,
-  Palette,
-  Settings,
-  Sparkles,
-  Square,
-  X
-} from 'lucide-react'
+import { ChevronDown, DownloadCloud, Minus, Square, X } from 'lucide-react'
 import { useStore, type Page } from '../store'
 import MinecraftAvatar from './MinecraftAvatar'
 
-const PAGE_META: Record<
-  Page,
-  { title: string; subtitle: string; group: string; icon: React.ReactNode }
-> = {
-  home: {
-    title: 'Home',
-    subtitle: 'Your library at a glance',
-    group: 'Play',
-    icon: <Home />
-  },
-  instances: {
-    title: 'Instances',
-    subtitle: 'Worlds, loaders and modpacks',
-    group: 'Play',
-    icon: <Layers />
-  },
-  mods: {
-    title: 'Mods',
-    subtitle: 'Discover and install in one click',
-    group: 'Library',
-    icon: <Blocks />
-  },
-  shaders: {
-    title: 'Shaders',
-    subtitle: 'Lighting, shadows and atmosphere',
-    group: 'Library',
-    icon: <Sparkles />
-  },
-  resourcepacks: {
-    title: 'Resource Packs',
-    subtitle: 'Textures, models and sound packs',
-    group: 'Library',
-    icon: <Palette />
-  },
-  datapacks: {
-    title: 'Data Packs',
-    subtitle: 'World generation, recipes and mechanics',
-    group: 'Library',
-    icon: <Database />
-  },
-  settings: {
-    title: 'Settings',
-    subtitle: 'Java, memory and integrations',
-    group: 'System',
-    icon: <Settings />
-  }
+const PAGE_META: Record<Page, { title: string; subtitle: string }> = {
+  home: { title: 'Home', subtitle: 'Your library at a glance' },
+  instances: { title: 'Instances', subtitle: 'Worlds, loaders and modpacks' },
+  mods: { title: 'Mods', subtitle: 'Discover and install in one click' },
+  shaders: { title: 'Shaders', subtitle: 'Lighting, shadows and atmosphere' },
+  resourcepacks: { title: 'Resource Packs', subtitle: 'Textures, models and sound packs' },
+  datapacks: { title: 'Data Packs', subtitle: 'World generation, recipes and mechanics' },
+  settings: { title: 'Settings', subtitle: 'Java, memory and integrations' }
 }
 
 export default function TopBar(): React.JSX.Element {
@@ -80,32 +29,24 @@ export default function TopBar(): React.JSX.Element {
   return (
     <header className="topbar">
       <div className="topbar-title">
-        <span className="topbar-page-icon" aria-hidden="true">
-          {meta.icon}
-        </span>
-        <div className="topbar-title-copy">
-          <span className="eyebrow">
-            ccrLauncher <i>/</i> {meta.group}
-          </span>
-          <h1>
-            {meta.title}
-            {running && (
-              <span className="launch-status">
-                <span className="pulse" /> Running
-              </span>
-            )}
-            {busy && !running && (
-              <span className="launch-status is-starting">
-                <span className="pulse" /> Starting
-              </span>
-            )}
-          </h1>
-        </div>
+        <span className="eyebrow">ccrLauncher / {meta.subtitle}</span>
+        <h1>
+          {meta.title}
+          {running && (
+            <span className="launch-status">
+              <span className="pulse" /> Running
+            </span>
+          )}
+          {busy && !running && (
+            <span className="launch-status" style={{ color: 'var(--accent)', background: 'var(--accent-soft)', borderColor: 'rgba(var(--accent-rgb),.25)' }}>
+              <span className="pulse" style={{ background: 'var(--accent)', boxShadow: '0 0 8px var(--accent)' }} />
+              Starting
+            </span>
+          )}
+        </h1>
       </div>
 
       <div className="topbar-actions">
-        <span className="topbar-context">{meta.subtitle}</span>
-
         <button
           className={`icon-btn topbar-downloads ${tasksOpen ? 'is-active' : ''}`}
           onClick={() => setDownloadsOpen(!tasksOpen)}
@@ -115,8 +56,6 @@ export default function TopBar(): React.JSX.Element {
           <DownloadCloud />
           {activeTasks > 0 && <span className="badge">{activeTasks}</span>}
         </button>
-
-        <div className="topbar-separator" aria-hidden="true" />
 
         <button className="topbar-account" onClick={() => setPage('settings')}>
           <MinecraftAvatar
@@ -132,11 +71,7 @@ export default function TopBar(): React.JSX.Element {
         </button>
 
         <div className="window-controls">
-          <button
-            className="window-control"
-            onClick={() => window.api.minimizeWindow()}
-            aria-label="Minimize"
-          >
+          <button className="window-control" onClick={() => window.api.minimizeWindow()} aria-label="Minimize">
             <Minus />
           </button>
           <button
@@ -146,11 +81,7 @@ export default function TopBar(): React.JSX.Element {
           >
             <Square />
           </button>
-          <button
-            className="window-control close"
-            onClick={() => window.api.closeWindow()}
-            aria-label="Close"
-          >
+          <button className="window-control close" onClick={() => window.api.closeWindow()} aria-label="Close">
             <X />
           </button>
         </div>

@@ -7,7 +7,5 @@ import './styles/components.css'
 import './styles/pages.css'
 import './styles/animations.css'
 import './styles/glass.css'
-import './styles/liquid.css'
-import './styles/redesign.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<App />)
