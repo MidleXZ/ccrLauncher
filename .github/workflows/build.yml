@@ -109,7 +109,7 @@ jobs:
           cargo build --locked --release --manifest-path rust-ui/Cargo.toml --target x86_64-apple-darwin --target aarch64-apple-darwin
           mkdir -p rust-ui/target/release
           lipo -create rust-ui/target/{x86_64,aarch64}-apple-darwin/release/ccr-launcher-rust -output rust-ui/target/release/ccr-launcher-rust
-          lipo -verify_arch x86_64 arm64 rust-ui/target/release/ccr-launcher-rust
+          lipo rust-ui/target/release/ccr-launcher-rust -verify_arch x86_64 arm64
 
       - name: Build application
         run: npm run build
