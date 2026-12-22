@@ -58,9 +58,22 @@ chmod +x \
   node_modules/@esbuild/*/bin/esbuild 2>/dev/null || true
 
 if [ "${1:-}" = "dev" ] || [ "${1:-}" = "--dev" ]; then
-  echo "Starting ccrLauncher in development mode..."
+  echo "Starting ccrLauncher in development mode (React renderer)..."
   exec npm run dev
 fi
 
-echo "Starting ccrLauncher..."
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "Rust is not installed; falling back to the React front-end." >&2
+  echo "Install Rust 1.90+ from https://rustup.rs/ to use the native rust-glass UI." >&2
+  echo "Starting ccrLauncher..."
+  exec npm start
+fi
+
+echo "Building the rust-glass front-end..."
+npm run build:rust
+
+echo "Building the launcher backend..."
+npm run build
+
+echo "Starting ccrLauncher (rust-glass)..."
 exec npm start

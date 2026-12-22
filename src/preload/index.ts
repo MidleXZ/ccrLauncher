@@ -134,4 +134,26 @@ const api: WindowApi = {
     }>
 }
 
+// Bridge proxy for the native Rust UI (rust-ui/): the main process forwards
+// calls here so the Rust front-end can use the exact same handlers as this
+// renderer. Inert during normal Electron use.
+ipcRenderer.on('bridge:call', async (event, payload: { id: number; method: string; args: unknown[] }) => {
+  const { id, method, args } = payload
+  const fn = (api as unknown as Record<string, unknown>)[method]
+  if (typeof fn !== 'function') {
+    event.sender.send('bridge:result', { id, ok: false, error: `Unknown method: ${method}` })
+    return
+  }
+  try {
+    const result = await (fn as (...input: unknown[]) => Promise<unknown>)(...(args ?? []))
+    event.sender.send('bridge:result', { id, ok: true, result: result ?? null })
+  } catch (error) {
+    event.sender.send('bridge:result', {
+      id,
+      ok: false,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+})
+
 contextBridge.exposeInMainWorld('api', api)

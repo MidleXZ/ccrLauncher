@@ -19,6 +19,8 @@ jobs:
   build:
     name: Build ${{ matrix.name }} installer
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -93,11 +95,34 @@ jobs:
       - name: Build authentication helper
         run: npm run auth:build
 
+      - name: Set up stable Rust
+        run: rustup update stable --no-self-update
+
+      - name: Build native launcher
+        if: runner.os != 'macOS'
+        run: npm run build:rust
+
+      - name: Build universal native launcher
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          cargo build --locked --release --manifest-path rust-ui/Cargo.toml --target x86_64-apple-darwin --target aarch64-apple-darwin
+          mkdir -p rust-ui/target/release
+          lipo -create rust-ui/target/{x86_64,aarch64}-apple-darwin/release/ccr-launcher-rust -output rust-ui/target/release/ccr-launcher-rust
+          lipo -verify_arch x86_64 arm64 rust-ui/target/release/ccr-launcher-rust
+
       - name: Build application
         run: npm run build
 
       - name: Package installer
         run: npx electron-builder ${{ matrix.target }} --publish never
+
+      - name: Check packaged native launcher
+        shell: bash
+        run: |
+          native=$(find release -type f \( -name ccr-launcher-rust -o -name ccr-launcher-rust.exe \) -print -quit)
+          test -n "$native" && test -s "$native" || { echo "Missing native launcher"; exit 1; }
+          if [[ "$RUNNER_OS" != "Windows" ]]; then test -x "$native"; fi
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

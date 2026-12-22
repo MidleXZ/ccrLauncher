@@ -1,6 +1,6 @@
 {
   "name": "ccr-launcher",
-  "version": "0.1.0",
+  "version": "3.0.0",
   "description": "ccrLauncher — a modern Minecraft launcher with instances, Fabric/Forge/NeoForge/Quilt and one-click mods from Modrinth and CurseForge.",
   "main": "./out/main/index.js",
   "author": {
@@ -12,12 +12,13 @@
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "build": "electron-vite build",
+    "build:rust": "node scripts/build-rust.mjs",
     "auth:build": "node scripts/build-auth-helper.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "dist": "npm run build && electron-builder",
-    "dist:linux": "npm run build && electron-builder --linux",
-    "dist:win": "npm run build && electron-builder --win",
-    "dist:mac": "npm run build && electron-builder --mac"
+    "dist": "npm run build && npm run build:rust && electron-builder",
+    "dist:linux": "npm run build && npm run build:rust && electron-builder --linux",
+    "dist:win": "npm run build && npm run build:rust && electron-builder --win",
+    "dist:mac": "npm run build && npm run build:rust && electron-builder --mac"
   },
   "dependencies": {
     "lucide-react": "1.86.0",
@@ -51,6 +52,15 @@
       "node_modules/minecraft-launcher-core/**/*"
     ],
     "extraResources": [
+      {
+        "from": "rust-ui/target/release",
+        "to": ".",
+        "filter": ["ccr-launcher-rust", "ccr-launcher-rust.exe"]
+      },
+      {
+        "from": "rust-ui/vendor/rust-glass/LICENSE-MIT",
+        "to": "rust-glass-LICENSE-MIT"
+      },
       {
         "from": "auth-helper/runtime",
         "to": "auth-helper"

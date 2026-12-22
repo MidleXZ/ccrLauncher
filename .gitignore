@@ -10,3 +10,8 @@ dist/
 *.tsbuildinfo
 auth-helper/.gradle/
 auth-helper/build/
+# Vendored reference copy of rust-glass (the native UI's dependency).
+liquid glass/
+# Rust front-end build output and local backend discovery file.
+rust-ui/target/
+bridge.json

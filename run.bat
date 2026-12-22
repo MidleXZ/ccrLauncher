@@ -2,6 +2,19 @@
 setlocal
 pushd "%~dp0"
 
+if /I "%~1"=="dev" goto :dev
+if /I "%~1"=="--dev" goto :dev
+
+rem The launcher is the native rust-glass app; Electron starts it as a hidden
+rem backend. See run-rust.bat for the build steps.
+call "%~dp0run-rust.bat"
+if errorlevel 1 (
+  popd
+  exit /b 1
+)
+goto :end
+
+:dev
 where node >nul 2>nul
 if errorlevel 1 (
   echo Node.js is required. Install Node.js 20+ from https://nodejs.org/.
@@ -28,16 +41,7 @@ if not exist "node_modules\electron\dist" (
   if errorlevel 1 goto :fail
 )
 
-if /I "%~1"=="dev" goto :dev
-if /I "%~1"=="--dev" goto :dev
-
-echo Starting ccrLauncher...
-call npm start
-if errorlevel 1 goto :fail
-goto :end
-
-:dev
-echo Starting ccrLauncher in development mode...
+echo Starting ccrLauncher in development mode (React renderer)...
 call npm run dev
 if errorlevel 1 goto :fail
 goto :end
