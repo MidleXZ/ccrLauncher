@@ -5359,6 +5359,18 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     app.create_open = true;
     settle(&mut app, &mut host, 5);
     save(&host, "06-create-modal.png")?;
+    // A long list of loader versions, open and searched.
+    use rust_glass::input::Event;
+    app.create_loader_versions = (0..60).rev().map(|i| format!("0.{}.{}", i / 5, i % 5)).collect();
+    app.create_loader_idx2 = 20;
+    for event in [Event::PointerMoved(vec2(868.0, 399.0)), Event::PointerDown, Event::PointerUp] {
+        host.step(&mut app, 0.016, &[event]);
+    }
+    host.settle(&mut app, 1.2);
+    save(&host, "06-create-versions.png")?;
+    host.step(&mut app, 0.016, &[Event::Text("0.1".into())]);
+    host.settle(&mut app, 1.2);
+    save(&host, "06-create-search.png")?;
     app.create_open = false;
     settle(&mut app, &mut host, 3);
 

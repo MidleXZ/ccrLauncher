@@ -3,14 +3,17 @@
 use crate::accessibility::Role;
 use crate::animation::Tuning;
 use crate::color::Color;
-use crate::context::{Context, Cursor, Response, Sense};
+use crate::context::{Context, Cursor, Id, Response, Sense};
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::icon::Icon;
+use crate::input::Key;
 use crate::material::{Corner, Glass};
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
 use crate::widgets::popup::{popup, popup_presence, popup_progress};
 use crate::widgets::press::PressEffect;
+use crate::widgets::scroll::{ScrollArea, set_scroll_offset};
+use crate::widgets::text_edit::TextEdit;
 
 /// Row inside a menu.
 pub struct MenuItem<'a> {
@@ -19,12 +22,14 @@ pub struct MenuItem<'a> {
     shortcut: &'a str,
     checked: bool,
     destructive: bool,
+    /// Letting go over the item after a press elsewhere picks it.
+    slide: bool,
 }
 
 impl<'a> MenuItem<'a> {
     /// Creates a menu item.
     pub fn new(label: &'a str) -> Self {
-        Self { label, icon: None, shortcut: "", checked: false, destructive: false }
+        Self { label, icon: None, shortcut: "", checked: false, destructive: false, slide: true }
     }
     /// Shows `icon` before the label.
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -51,7 +56,7 @@ impl<'a> MenuItem<'a> {
 impl Widget for MenuItem<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let w = ui.available_width();
-        let mut r = ui.allocate_response(vec2(w, 36.0), Sense::Click);
+        let mut r = ui.allocate_response(vec2(w, ITEM_HEIGHT), Sense::Click);
         ui.ctx.focusable(r.id);
         if let Some(n) = ui.access(r.id, Role::MenuItem, r.rect) {
             n.label(self.label);
@@ -60,7 +65,8 @@ impl Widget for MenuItem<'_> {
             }
         }
         // Press on the menu button, slide, release on an item.
-        if r.rect.contains(ui.ctx.pointer_or(vec2(-1.0, -1.0)))
+        if self.slide
+            && r.rect.contains(ui.ctx.pointer_or(vec2(-1.0, -1.0)))
             && ui.ctx.input.released
             && ui.ctx.input.press_origin != ui.ctx.pointer_or(Vec2::ZERO)
             && ui.opacity > 0.6
@@ -202,7 +208,80 @@ impl<'a> MenuButton<'a> {
     }
 }
 
+const ITEM_HEIGHT: f32 = 36.0;
+/// Rows a combo box shows at once. Longer lists scroll and can be searched.
+const COMBO_ROWS: usize = 7;
+
+/// The search of an open combo box.
+#[derive(Clone, Default)]
+struct Search {
+    query: String,
+    field: Option<Id>,
+    /// Frame it was last shown in, and frames shown since it opened.
+    seen: u64,
+    age: u32,
+}
+
+/// A search field above a scrolling list. Returns the option picked.
+fn search_options(ui: &mut Ui, options: &[&str], now: usize) -> Option<usize> {
+    let key = ui.make_id("search");
+    let mut s: Search = ui.ctx.take(key);
+    if s.seen + 1 < ui.ctx.frame {
+        s = Search::default();
+    }
+    s.seen = ui.ctx.frame;
+    let typing = s.field.is_some() && ui.ctx.focus == s.field;
+    let enter = typing && ui.ctx.input.take_key(Key::Enter);
+    let before = s.query.clone();
+    let field = ui.add(TextEdit::new(&mut s.query).hint("Search").search().width(ui.available_width()));
+    s.field = Some(field.id);
+    if s.age == 0 {
+        ui.ctx.set_focus(s.field);
+    }
+    ui.space(4.0);
+
+    let query = s.query.trim().to_lowercase();
+    let found: Vec<usize> =
+        (0..options.len()).filter(|&i| options[i].to_lowercase().contains(&query)).collect();
+    let stride = ITEM_HEIGHT + ui.spacing;
+    let height = COMBO_ROWS as f32 * stride - ui.spacing;
+    if s.query != before {
+        set_scroll_offset(ui, "options", Vec2::ZERO);
+    } else if s.age == 1 {
+        // The length of the list is known now. Start at the selected option.
+        let end = (options.len() as f32 * stride - ui.spacing - height).max(0.0);
+        let at = (now as f32 * stride - (height - ITEM_HEIGHT) * 0.5).clamp(0.0, end);
+        set_scroll_offset(ui, "options", vec2(0.0, at));
+    }
+    if s.age < 2 {
+        s.age += 1;
+        ui.ctx.request_repaint();
+    }
+    ui.ctx.set(key, s);
+
+    // Enter takes the first match, or keeps the selection without a search.
+    let first = if query.is_empty() { Some(now) } else { found.first().copied() };
+    let mut pick = first.filter(|_| enter);
+    if found.is_empty() {
+        let r = ui.allocate(vec2(ui.available_width(), height));
+        let l = ui.layout_text("No matches", &TextStyle::new(ui.ctx.theme.body_size));
+        let c = ui.surface.secondary_color();
+        ui.painter().text_centered(r, &l, c, 1.0);
+        return None;
+    }
+    ScrollArea::new().id("options").height(height).bar_inset(0.0).show_rows(ui, ITEM_HEIGHT, found.len(), |ui, rows| {
+        for &i in &found[rows] {
+            let item = MenuItem { slide: false, ..MenuItem::new(options[i]).checked(i == now) };
+            if ui.scope_id(ui.make_id(("option", i)), |ui| ui.add(item)).0.clicked {
+                pick = Some(i);
+            }
+        }
+    });
+    pick
+}
+
 /// A button that shows the selected option and opens a menu of all options.
+/// A long menu scrolls and has a search field.
 pub struct ComboBox<'a> {
     selected: &'a mut usize,
     options: &'a [&'a str],
@@ -228,6 +307,10 @@ impl<'a> ComboBox<'a> {
         let mut pick = None;
         let r =
             MenuButton::new(label).chevron().min_width(self.width).menu_width(self.width).show(ui, |ui| {
+                if self.options.len() > COMBO_ROWS {
+                    pick = search_options(ui, self.options, now);
+                    return;
+                }
                 for (i, o) in self.options.iter().enumerate() {
                     if ui.add(MenuItem::new(o).checked(i == now)).clicked {
                         pick = Some(i);
@@ -253,4 +336,51 @@ pub fn context_menu(ctx: &mut Context, target: &Response, width: f32, f: impl Fn
     }
     let at: Vec2 = ctx.get(id);
     popup(ctx, id, Rect::from_center_size(at, Vec2::splat(18.0)), width, f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::rect;
+    use crate::input::Event;
+    use crate::widgets::panel::region;
+
+    #[test]
+    fn a_long_combo_box_stays_small_scrolls_and_searches() {
+        let names: Vec<String> = (0..80).map(|i| format!("0.{i}.x")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut ctx = Context::new();
+        let mut selected = 60;
+        let mut run = |ctx: &mut Context, frames: usize, events: &[Event]| {
+            for i in 0..frames {
+                let t = ctx.time + 1.0 / 60.0;
+                ctx.begin_frame(vec2(600.0, 700.0), 1.0, t, if i == 0 { events } else { &[] });
+                region(ctx, "page", rect(100.0, 100.0, 300.0, 40.0), |ui| {
+                    ComboBox::new(&mut selected, &names).width(280.0).show(ui);
+                });
+                ctx.end_frame();
+            }
+            selected
+        };
+        let click = |run: &mut dyn FnMut(&mut Context, usize, &[Event]) -> usize, ctx: &mut Context, at| {
+            run(ctx, 2, &[Event::PointerMoved(at)]);
+            run(ctx, 1, &[Event::PointerDown]);
+            run(ctx, 90, &[Event::PointerUp])
+        };
+        run(&mut ctx, 2, &[]);
+        click(&mut run, &mut ctx, vec2(150.0, 118.0));
+        // It opens at the selected option: the middle row is that one.
+        let middle = vec2(200.0, 100.0 + 8.0 + ctx.theme.control_height + 6.0 + 132.0);
+        assert_eq!(click(&mut run, &mut ctx, middle), 60);
+        // The wheel moves the list.
+        click(&mut run, &mut ctx, vec2(150.0, 118.0));
+        run(&mut ctx, 60, &[Event::PointerMoved(middle), Event::Scroll(vec2(0.0, -380.0))]);
+        assert_eq!(click(&mut run, &mut ctx, middle), 70);
+        // The search has focus. Enter keeps the option or takes the first match.
+        click(&mut run, &mut ctx, vec2(150.0, 118.0));
+        assert_eq!(run(&mut ctx, 60, &[Event::Key(Key::Enter)]), 70);
+        click(&mut run, &mut ctx, vec2(150.0, 118.0));
+        run(&mut ctx, 2, &[Event::Text("33".into())]);
+        assert_eq!(run(&mut ctx, 60, &[Event::Key(Key::Enter)]), 33);
+    }
 }
