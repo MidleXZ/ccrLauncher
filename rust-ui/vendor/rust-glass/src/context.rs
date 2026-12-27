@@ -1326,6 +1326,11 @@ impl Context {
         self.host_commands.push(HostCommand::Copy(text.into()));
     }
 
+    /// Opens `url` in the browser.
+    pub fn open_url(&mut self, url: impl Into<String>) {
+        self.host_commands.push(HostCommand::OpenUrl(url.into()));
+    }
+
     /// Returns the size of `text` in one line at `size` points.
     pub fn measure(&mut self, text: &str, size: f32, weight: Weight) -> Vec2 {
         self.text.layout(text, &TextStyle::new(size).weight(weight)).size

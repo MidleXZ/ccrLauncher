@@ -63,6 +63,16 @@ fn native_controls_and_sidebar() {
     assert!(!app.collapsed, "expand sidebar");
     click(&mut host, &mut app, vec2(80.0, 430.0));
     assert_eq!(app.page, 6);
+    // The sign-in button shows the code, also after the call has answered.
+    click(&mut host, &mut app, vec2(330.0, 331.0));
+    for _ in 0..3 {
+        host.settle(&mut app, 0.8);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(app.auth_open, "sign-in dialog");
+    assert_eq!(app.auth.user_code, "DEMO1234");
+    app.cancel_sign_in();
+    host.settle(&mut app, 1.0);
     click(&mut host, &mut app, vec2(605.0, 116.0));
     assert_eq!(app.settings_tab, 2);
     for (x, command) in [

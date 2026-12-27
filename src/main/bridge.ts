@@ -121,6 +121,10 @@ export function startBridge(services: Services): () => void {
         sendJson(res, 200, { ok: true, result: tasks.list() })
         return
       }
+      if (method === 'auth:getState') {
+        sendJson(res, 200, { ok: true, result: services.auth.getState() })
+        return
+      }
       if (method === 'launch:getState') {
         sendJson(res, 200, {
           ok: true,

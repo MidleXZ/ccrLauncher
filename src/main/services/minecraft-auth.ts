@@ -39,7 +39,8 @@ export interface MinecraftSession {
 export class MinecraftAuthService {
   private session: MinecraftSession | null = null
   private child: ChildProcessWithoutNullStreams | null = null
-  private pending = false
+  private pending: Promise<void> | null = null
+  private state: AuthState = { status: 'idle' }
   private cancelled = false
 
   constructor(private config: ConfigStore) {}
@@ -48,7 +49,28 @@ export class MinecraftAuthService {
     return existsSync(join(this.helperLibDir(), BRIDGE_JAR))
   }
 
-  async startSignIn(emit: (state: AuthState) => void): Promise<void> {
+  /** The last state of the sign-in, for the native UI, which polls. */
+  getState(): AuthState {
+    return this.state
+  }
+
+  async startSignIn(listener: (state: AuthState) => void): Promise<void> {
+    // A second click joins the sign-in that is running. One that was just
+    // cancelled has to end first.
+    while (this.pending) {
+      if (!this.cancelled) return this.pending
+      await this.pending
+    }
+    this.pending = this.signIn((state) => {
+      this.state = state
+      listener(state)
+    }).finally(() => {
+      this.pending = null
+    })
+    return this.pending
+  }
+
+  private async signIn(emit: (state: AuthState) => void): Promise<void> {
     if (!this.isConfigured()) {
       emit({ status: 'error', message: 'MinecraftAuth helper is missing. Reinstall ccrLauncher or rebuild its auth helper.' })
       return
@@ -57,9 +79,6 @@ export class MinecraftAuthService {
       emit({ status: 'error', message: 'Secure storage is unavailable. CCR cannot safely save a Microsoft login on this system.' })
       return
     }
-    if (this.pending) return
-
-    this.pending = true
     this.cancelled = false
     emit({ status: 'starting' })
     try {
@@ -81,12 +100,11 @@ export class MinecraftAuthService {
       })
     } finally {
       this.child = null
-      this.pending = false
-      this.cancelled = false
     }
   }
 
   cancel(): void {
+    if (!this.pending) return
     this.cancelled = true
     this.child?.kill()
   }
@@ -163,6 +181,7 @@ export class MinecraftAuthService {
   ): Promise<SessionMessage> {
     const java = await detectJava(this.config.get().settings.javaPath)
     if (!java.found) throw new Error('Java is required for Microsoft sign-in. Install Java 8 or later and try again.')
+    if (mode === 'login' && this.cancelled) throw new Error('Sign-in was cancelled.')
     const libDir = this.helperLibDir()
     if (!existsSync(join(libDir, BRIDGE_JAR))) throw new Error('MinecraftAuth helper files are missing.')
 

@@ -221,6 +221,9 @@ fn demo_call(method: &str, args: &Value) -> Result<Value, String> {
         }),
         "config:get" => demo_config(),
         "tasks:list" => json!([]),
+        "auth:getState" => json!({
+            "status": "waiting", "userCode": "DEMO1234", "verificationUri": "https://www.microsoft.com/link"
+        }),
         "launch:getState" => json!({ "state": { "status": "idle" }, "logs": [] }),
         "searchMods" => {
             json!({ "results": [demo_mod(1), demo_mod(2), demo_mod(3), demo_mod(4)], "total": 4 })
@@ -295,6 +298,15 @@ pub struct Profile {
     pub uuid: String,
     pub mode: String,
     pub skin_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AuthState {
+    pub status: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub message: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

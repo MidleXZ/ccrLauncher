@@ -793,8 +793,9 @@ fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
         return;
     }
+    // explorer.exe opens a folder instead when the address has a query.
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("explorer").arg(u).spawn();
+    let r = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(u).spawn();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(u).spawn();
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]

@@ -43,6 +43,11 @@ app.setName('ccrLauncher')
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
+  if (!app.isPackaged) {
+    // Fail loudly, so run.bat stays open and shows why nothing started.
+    console.error('ccrLauncher is already running. Close it, including the installed version, and try again.')
+    app.exit(1)
+  }
   app.quit()
 }
 

@@ -66,6 +66,7 @@ enum Msg {
         config: Value,
         tasks: Value,
         launch: Value,
+        auth: Value,
     },
     Rpc {
         label: String,
@@ -155,6 +156,12 @@ struct LauncherApp {
     detail_max_mb: f32,
     detail_installed: Vec<InstalledMod>,
     confirm_delete: bool,
+
+    // Microsoft sign-in
+    auth: AuthState,
+    auth_open: bool,
+    /// The code whose page was opened in the browser.
+    auth_opened: String,
 
     // Onboarding
     onboarding_name: String,
@@ -306,6 +313,9 @@ impl LauncherApp {
             detail_max_mb: 4096.0,
             detail_installed: Vec::new(),
             confirm_delete: false,
+            auth: AuthState::default(),
+            auth_open: false,
+            auth_opened: String::new(),
             onboarding_name: String::new(),
             username_field: String::new(),
             synced_username: String::new(),
@@ -542,6 +552,45 @@ impl LauncherApp {
         }
     }
 
+    fn start_sign_in(&mut self) {
+        self.auth = AuthState { status: "starting".into(), ..Default::default() };
+        self.auth_open = true;
+        self.auth_opened.clear();
+        // Answers once the sign-in is over.
+        self.call_async("authStart", "startMicrosoftSignIn", json!([]), 600);
+    }
+
+    fn cancel_sign_in(&mut self) {
+        self.auth_open = false;
+        self.call_async("authCancel", "cancelMicrosoftSignIn", json!([]), 15);
+    }
+
+    /// Follows the sign-in. A poll can still hold the end of an earlier one,
+    /// so only the answer to `auth:getState` after `authStart` ends it.
+    fn handle_auth(&mut self, value: &Value, over: bool, ctx: &mut Context) {
+        let Ok(state) = from_value::<AuthState>(value) else { return };
+        if !self.auth_open || (!over && (state.status != "waiting" || self.auth.status == "error")) {
+            return;
+        }
+        match state.status.as_str() {
+            "waiting" => {
+                if self.auth_opened != state.user_code {
+                    self.auth_opened = state.user_code.clone();
+                    if !self.demo {
+                        ctx.open_url(state.verification_uri.clone());
+                    }
+                }
+            }
+            "success" => {
+                self.auth_open = false;
+                ctx.toast(Some(Icon::Check), "Signed in with Microsoft");
+                self.request_bootstrap();
+            }
+            _ => {}
+        }
+        self.auth = state;
+    }
+
     fn handle_rpc(&mut self, label: &str, res: Result<Value, String>, ctx: &mut Context, now: f64) {
         let value = match res {
             Ok(v) => v,
@@ -557,6 +606,10 @@ impl LauncherApp {
                         }
                     }
                     "search" => self.mods.loading = false,
+                    "authStart" | "authResult" => {
+                        self.auth = AuthState { status: "error".into(), message: e, ..Default::default() };
+                        return;
+                    }
                     _ => {}
                 }
                 if label != "config" {
@@ -678,12 +731,8 @@ impl LauncherApp {
                 self.refresh_installed_mods_page();
                 self.refresh_detail_installed();
             }
-            "authStart" => {
-                ctx.toast(
-                    Some(Icon::Check),
-                    "Signed in: check the profile on Settings",
-                );
-            }
+            "authStart" => self.call_async("authResult", "auth:getState", json!([]), 15),
+            "authResult" => self.handle_auth(&value, true, ctx),
             _ => {
                 let _ = now;
             }
@@ -1506,8 +1555,10 @@ impl App for LauncherApp {
                     config,
                     tasks,
                     launch,
+                    auth,
                 } => {
                     self.handle_poll(config, tasks, launch);
+                    self.handle_auth(&auth, false, ctx);
                 }
                 Msg::Rpc { label, res } => self.handle_rpc(&label, res, ctx, now),
             }
@@ -1536,10 +1587,11 @@ impl App for LauncherApp {
 
         let onboarded = self.config.as_ref().map(|c| c.onboarded).unwrap_or(true);
         let draggable = self.bootstrap.is_some() && onboarded && !self.activity_open
-            && !self.create_open && !self.detail_open && !self.confirm_delete;
+            && !self.create_open && !self.detail_open && !self.confirm_delete && !self.auth_open;
         let controls = frame::show(ctx, draggable, self.capturing);
         if self.config.is_some() && !onboarded {
             self.onboarding(ctx);
+            self.sign_in_dialog(ctx);
             self.poll_backend(ctx, now);
             return;
         }
@@ -1571,7 +1623,13 @@ impl LauncherApp {
                 self.poll_inflight = true;
                 if let Some(client) = self.client.clone() {
                     let tx = self.tx.clone();
+                    let signing_in = self.auth_open;
                     std::thread::spawn(move || {
+                        let auth = if signing_in {
+                            client.call("auth:getState", &json!([]), 15).unwrap_or(Value::Null)
+                        } else {
+                            Value::Null
+                        };
                         let config = client
                             .call("config:get", &json!([]), 15)
                             .unwrap_or(Value::Null);
@@ -1585,6 +1643,7 @@ impl LauncherApp {
                             config,
                             tasks,
                             launch,
+                            auth,
                         });
                     });
                 } else {
@@ -1809,7 +1868,7 @@ impl LauncherApp {
             });
         self.onboarding_name = name;
         if signin {
-            self.call_async("authStart", "startMicrosoftSignIn", json!([]), 600);
+            self.start_sign_in();
         }
         if submitted {
             self.pending_onboarding = true;
@@ -1867,6 +1926,7 @@ impl LauncherApp {
         self.detail_modal(ctx);
         self.mod_detail_sheet(ctx);
         self.activity_window(ctx);
+        self.sign_in_dialog(ctx);
         let mut confirm = self.confirm_delete;
         // The last button of an alert takes the accent.
         let accent = std::mem::replace(&mut ctx.theme.accent, RED);
@@ -3374,7 +3434,7 @@ impl LauncherApp {
                         Some(Icon::User),
                         Tone::Accent,
                     ) {
-                        self.call_async("authStart", "startMicrosoftSignIn", json!([]), 600);
+                        self.start_sign_in();
                     }
 
                     } else {
@@ -3993,6 +4053,67 @@ impl LauncherApp {
                     }
                 });
         });
+    }
+
+    fn sign_in_dialog(&mut self, ctx: &mut Context) {
+        if self.auth_open && ctx.input.take_key(rust_glass::input::Key::Escape) {
+            self.cancel_sign_in();
+        }
+        let (mut cancel, mut retry) = (false, false);
+        let state = self.auth.clone();
+        let failed = matches!(state.status.as_str(), "error" | "cancelled");
+        // Not closed by a click outside: coming back from the browser is one.
+        let mut open = self.auth_open;
+        modal(ctx, Id::new("microsoft-sign-in"), &mut open, 460.0, |ui| {
+            ui.spacing = 0.0;
+            let w = ui.available_width();
+            let head = ui.allocate(vec2(w, 58.0));
+            paint_title(ui, head.min + vec2(0.0, 8.0), "Microsoft sign-in", 26.0, Color::WHITE);
+            if state.status == "waiting" {
+                ui.styled_text(
+                    "Approve the sign-in on the Microsoft page that opened in your browser. If it asks for a code, enter this one:",
+                    TextStyle::new(14.0).wrap(w),
+                    Color::white(0.72),
+                );
+                ui.allocate(vec2(w, 16.0));
+                let code = ui.allocate(vec2(w, 64.0));
+                ui.painter().fill(code, inset(), ink());
+                let text = Rect::from_min_size(code.min, vec2(w - 110.0, 64.0));
+                paint_centered(ui, text, &state.user_code, 28.0, Weight::Bold, Color::WHITE);
+                let copy = Rect::from_min_size(vec2(code.max.x - 104.0, code.min.y + 14.0), vec2(92.0, 36.0));
+                if capsule_button(ui, "sign-in-copy", copy, "Copy", Some(Icon::Copy), Tone::Quiet) {
+                    ui.ctx.copy_text(state.user_code.clone());
+                }
+            } else if failed {
+                let message = if state.message.is_empty() { "Sign-in was cancelled." } else { &state.message };
+                ui.styled_text(message, TextStyle::new(14.0).wrap(w), RED);
+            } else {
+                let row = ui.allocate(vec2(w, 32.0));
+                let spinner = Rect::from_min_size(row.min + vec2(0.0, 4.0), vec2(24.0, 24.0));
+                ui.in_rect("sign-in-spinner", spinner, |ui| {
+                    ui.add(Spinner::new().size(20.0));
+                });
+                paint_text(ui, row.min + vec2(34.0, 7.0), "Contacting Microsoft…", 14.0, Weight::Regular, Color::white(0.72));
+            }
+            ui.allocate(vec2(w, 24.0));
+            let row = ui.allocate(vec2(w, 40.0));
+            let main = Rect::from_min_size(vec2(row.max.x - 190.0, row.min.y), vec2(190.0, 40.0));
+            let has_main = failed || state.status == "waiting";
+            let left = if has_main { main.min.x - 10.0 } else { row.max.x };
+            let back = Rect::from_min_size(vec2(left - 100.0, row.min.y), vec2(100.0, 40.0));
+            cancel = capsule_button(ui, "sign-in-cancel", back, if failed { "Close" } else { "Cancel" }, None, Tone::Quiet);
+            if failed {
+                retry = capsule_button(ui, "sign-in-retry", main, "Try again", Some(Icon::User), Tone::Primary);
+            } else if has_main && capsule_button(ui, "sign-in-open", main, "Open Microsoft page", None, Tone::Primary) {
+                ui.ctx.open_url(state.verification_uri.clone());
+            }
+        });
+        if cancel {
+            self.cancel_sign_in();
+        }
+        if retry {
+            self.start_sign_in();
+        }
     }
 
     fn create_modal(&mut self, ctx: &mut Context) {
@@ -5421,6 +5542,16 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     app.mods.project_open = false;
     settle(&mut app, &mut host, 3);
 
+    // Microsoft sign-in: the code, then an error.
+    app.start_sign_in();
+    settle(&mut app, &mut host, 12);
+    save(&host, "15-sign-in.png")?;
+    app.auth = AuthState { status: "error".into(), message: "Java is required for Microsoft sign-in. Install Java 8 or later and try again.".into(), ..Default::default() };
+    host.settle(&mut app, 1.0);
+    save(&host, "15-sign-in-error.png")?;
+    app.cancel_sign_in();
+    settle(&mut app, &mut host, 2);
+
     // Activity window: empty, then populated demo tasks + logs.
     app.activity_open = true;
     settle(&mut app, &mut host, 4);
@@ -5490,8 +5621,9 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     settle(&mut app, &mut host, 4);
     save(&host, "12-activity.png")?;
 
-    // First-run onboarding over the background.
     app.activity_open = false;
+
+    // First-run onboarding over the background.
     if let Some(config) = app.config.as_mut() {
         config.onboarded = false;
     }
