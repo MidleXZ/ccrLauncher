@@ -3,6 +3,39 @@
 use crate::color::Color;
 use crate::material::Material;
 
+/// How a brightness turns into dots on a grid of cells.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DotStyle {
+    /// Ordered dither: whole cells that are on or off.
+    #[default]
+    Bayer = 0,
+    /// Round dots that grow with brightness.
+    Halftone = 1,
+    /// Round dots of one size that are on or off.
+    Matrix = 2,
+    /// Square dots that grow with brightness.
+    Blocks = 3,
+}
+
+/// Flat surfaces with ordered dithering in place of glass. They read nothing
+/// back from the scene, so a window drawn with them needs a single pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flat {
+    /// Fill of panels, menus and dialogs.
+    pub fill: Color,
+    /// Fill of fields and other wells.
+    pub well: Color,
+    /// Outline of both.
+    pub line: Color,
+    /// Dither ramp on panels, from the lower right corner.
+    pub ramp: Color,
+    /// Corners are never rounder than this, capsules included.
+    pub radius: f32,
+    /// Size of a dither cell, in points.
+    pub cell: f32,
+}
+
 /// Appearance and accessibility settings. Change them through
 /// [`Context::theme`](crate::Context::theme) at any time.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +82,17 @@ pub struct Theme {
     pub caption_size: f32,
     /// Font size of headings.
     pub title_size: f32,
+
+    /// Draws glass as flat, dithered surfaces.
+    pub flat: Option<Flat>,
+    /// Ink, first and second color of animated patterns and duotone images.
+    pub palette: [Color; 3],
+    /// Frames per second of animated patterns. 0 holds them still.
+    pub pattern_fps: f32,
+    /// Speed of animated patterns. 1 is normal.
+    pub pattern_speed: f32,
+    /// Keeps patterns moving while the window has no focus.
+    pub pattern_unfocused: bool,
 }
 
 impl Default for Theme {
@@ -72,6 +116,11 @@ impl Default for Theme {
             body_size: 14.0,
             caption_size: 12.0,
             title_size: 24.0,
+            flat: None,
+            palette: [Color::BLACK, Color::BLUE, Color::TEAL],
+            pattern_fps: 30.0,
+            pattern_speed: 1.0,
+            pattern_unfocused: false,
         }
     }
 }

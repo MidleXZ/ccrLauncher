@@ -7,6 +7,9 @@ struct Globals {
     time: f32,
     ppp: f32,           // physical pixels per point
     quality: f32,       // 0 full, 1 reduced, 2 low
+    ink: vec4f,         // theme palette, for patterns and duotone images
+    first: vec4f,
+    second: vec4f,
 };
 
 struct Mask {
@@ -87,6 +90,31 @@ fn clip_coverage(clip: vec4f, p: vec2f) -> f32 {
         return 0.0;
     }
     return 1.0;
+}
+
+// Threshold of a cell in an 8 by 8 ordered dither, between 0 and 1.
+fn bayer(cell: vec2f) -> f32 {
+    let y = u32(i32(cell.y) & 7);
+    let x = u32(i32(cell.x) & 7) ^ y;
+    let v = ((x & 1u) << 5u) | ((y & 1u) << 4u) | ((x & 2u) << 2u) | ((y & 2u) << 1u) | ((x & 4u) >> 1u)
+        | ((y & 4u) >> 2u);
+    return (f32(v) + 0.5) / 64.0;
+}
+
+// Coverage of a pixel at `f` inside a cell of `px` pixels with brightness `v`.
+// The styles are those of DotStyle.
+fn dot_cover(style: u32, v: f32, cell: vec2f, f: vec2f, px: f32) -> f32 {
+    if (style == 0u) {
+        return step(bayer(cell), v);
+    }
+    let q = f - 0.5;
+    if (style == 1u) {
+        return clamp((sqrt(clamp(v, 0.0, 1.0)) * 0.70 - length(q)) * px + 0.5, 0.0, 1.0) * step(0.004, v);
+    }
+    if (style == 2u) {
+        return clamp((0.40 - length(q)) * px + 0.5, 0.0, 1.0) * step(bayer(cell), v);
+    }
+    return clamp((sqrt(clamp(v, 0.0, 1.0)) * 0.5 - max(abs(q.x), abs(q.y))) * px + 0.5, 0.0, 1.0) * step(0.004, v);
 }
 
 fn luma(c: vec3f) -> f32 {

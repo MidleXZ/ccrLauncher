@@ -93,7 +93,14 @@ jobs:
           iconutil -c icns /tmp/ccr-icon.iconset -o build/icon.icns
 
       - name: Build authentication helper
-        run: npm run auth:build
+        shell: bash
+        # Maven Central sometimes answers 429 to shared runners.
+        run: |
+          for wait in 30 90 0; do
+            npm run auth:build && exit 0
+            sleep $wait
+          done
+          exit 1
 
       - name: Set up stable Rust
         run: rustup update stable --no-self-update

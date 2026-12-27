@@ -290,6 +290,9 @@ pub struct Context {
     states: HashMap<(Id, TypeId), Stored>,
     retention: f64,
     hidden: u32,
+    /// Time inside the animated patterns, and when it last moved.
+    pattern_time: f64,
+    pattern_at: f64,
     repaint_at: Option<f64>,
     waker: Option<Waker>,
     layers: Vec<Layer>,
@@ -375,6 +378,8 @@ impl Context {
             states: HashMap::new(),
             retention: 300.0,
             hidden: 0,
+            pattern_time: 0.0,
+            pattern_at: 0.0,
             repaint_at: None,
             waker: None,
             layers: Vec::new(),
@@ -436,6 +441,9 @@ impl Context {
         self.paint.glass_tint = self.theme.glass_tint;
         self.paint.reduce_transparency = self.theme.reduce_transparency;
         self.paint.increase_contrast = self.theme.increase_contrast;
+        self.paint.flat = self.theme.flat;
+        self.advance_patterns(time);
+        self.paint.pattern_time = self.pattern_time as f32;
         self.text.begin_frame(ppp, time);
 
         std::mem::swap(&mut self.hits, &mut self.prev_hits);
@@ -561,6 +569,7 @@ impl Context {
         d.time = self.time as f32;
         d.ppp = self.pixels_per_point;
         d.quality = self.quality;
+        d.palette = self.theme.palette.map(Color::to_array);
         if self.input.pending() || self.text.needs_rebuild() {
             self.repaint = true;
         }
@@ -568,6 +577,37 @@ impl Context {
         if self.text.take_grown() {
             self.relayout = true;
         }
+    }
+
+    /// Moves the clock of the animated patterns. It ticks at their own frame
+    /// rate, so other animations do not make them draw more often.
+    fn advance_patterns(&mut self, now: f64) -> bool {
+        let fps = self.theme.pattern_fps as f64;
+        let dt = now - self.pattern_at;
+        // A millisecond early is on time.
+        if fps > 0.0 && dt + 0.001 < 1.0 / fps {
+            return false;
+        }
+        self.pattern_at = now;
+        if fps > 0.0 {
+            // Patterns go on where they stopped after a pause.
+            self.pattern_time += dt.min(0.1) * self.theme.pattern_speed as f64;
+        }
+        fps > 0.0
+    }
+
+    /// Moves the patterns of the last frame without running any UI code.
+    pub(crate) fn tick_patterns(&mut self, now: f64) {
+        if self.advance_patterns(now) {
+            self.paint.data.set_pattern_time(self.pattern_time as f32);
+        }
+    }
+
+    /// When the patterns on screen move next, in seconds since the start.
+    pub(crate) fn pattern_deadline(&self) -> Option<f64> {
+        let fps = self.theme.pattern_fps as f64;
+        let seen = self.input.focused || self.theme.pattern_unfocused;
+        (fps > 0.0 && seen && !self.paint.data.patterns.is_empty()).then(|| self.pattern_at + 1.0 / fps)
     }
 
     /// Asks for another frame as soon as possible. Call it every frame while
@@ -579,6 +619,12 @@ impl Context {
     pub fn wants_repaint(&self) -> bool {
         self.repaint
     }
+    /// Gets all patterns ready in the background. The first frame with a
+    /// pattern waits for it, which shows when an app is about to draw many.
+    pub fn prepare_patterns(&mut self) {
+        self.paint.data.all_patterns = true;
+    }
+
     /// Asks for a frame once `delay` has passed, such as the next blink of a
     /// caret or the next reading of a meter. The window sleeps until then.
     /// The earliest request of a frame wins.
@@ -1339,6 +1385,36 @@ mod tests {
         ctx.begin_frame(vec2(200.0, 200.0), 1.0, t, ev);
         f(ctx);
         ctx.end_frame();
+    }
+
+    #[test]
+    fn patterns_move_on_their_own_clock() {
+        let mut c = Context::new();
+        let draw = |c: &mut Context| c.background().pattern(rect(0.0, 0.0, 80.0, 80.0), 0.0, 3, 2.0, Default::default(), 1.0);
+        // Two frames of the app for one of the patterns.
+        for _ in 0..60 {
+            frame(&mut c, &[], draw);
+        }
+        assert!((c.pattern_time - 1.0).abs() < 0.05, "{}", c.pattern_time);
+        let next = c.pattern_deadline().expect("a pattern is on screen");
+        assert!(next > c.time && next <= c.time + 1.0 / 30.0 + 1e-6);
+        c.tick_patterns(next);
+        assert_eq!(c.paint.data.patterns[0].time, c.pattern_time as f32);
+        // Held still, they need no frames, and go on without a jump.
+        c.theme.pattern_fps = 0.0;
+        frame(&mut c, &[], draw);
+        let still = c.pattern_time;
+        assert_eq!(c.pattern_deadline(), None);
+        c.theme.pattern_fps = 30.0;
+        c.tick_patterns(c.time + 60.0);
+        assert!(c.pattern_time - still < 0.11);
+        // Nor does a window without focus.
+        frame(&mut c, &[Event::Focus(false)], draw);
+        assert_eq!(c.pattern_deadline(), None);
+        c.theme.pattern_unfocused = true;
+        assert!(c.pattern_deadline().is_some());
+        frame(&mut c, &[], |_| {});
+        assert_eq!(c.pattern_deadline(), None);
     }
 
     #[test]

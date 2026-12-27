@@ -80,13 +80,15 @@ pub fn navigation(ui: &mut Ui, rect: Rect, selected: usize, labels: f32) -> Opti
         ROW + 12.0 * lift + 14.0 * stretch,
     );
     let lens = Rect::from_center_size(center, size);
-    let corner = RADIUS + 10.0 * lift;
+    let corner = radius() + 10.0 * lift;
     let glass = Glass::new(lens, corner, ui.ctx.theme.blob)
         .presence(lift)
         .glow(center, 0.24 * lift);
     {
         let mut p = ui.painter();
-        p.fill(lens, corner, BLUE.alpha(0.19 - 0.09 * lift));
+        // Solid on the left, dots on the right.
+        p.dither(lens, corner, primary().alpha(0.42), primary().alpha(0.10), vec2(1.0, 0.0), 0.05, 2.0, DotStyle::Bayer);
+        p.fill(Rect::from_min_size(lens.min, vec2(3.0, lens.height())), 0.0, primary());
         if lift > 0.005 {
             p.glass(&glass);
         }
@@ -95,16 +97,15 @@ pub fn navigation(ui: &mut Ui, rect: Rect, selected: usize, labels: f32) -> Opti
         let cy = centers[i];
         let proximity = (1.0 - (cy - y).abs() / PITCH).clamp(0.0, 1.0);
         let amount = proximity * lift;
-        let color = Color::white(0.74 + hover[i] * 0.24).lerp(BLUE, proximity);
+        let color = Color::white(0.74 + 0.26 * hover[i].max(proximity));
         let item = Rect::from_center_size(vec2(center.x, cy), vec2(w, ROW));
         {
             let mut p = ui.painter();
-            p.fill(
-                item,
-                RADIUS,
-                Color::white(0.06 * hover[i] * (1.0 - proximity)),
-            );
-            p.icon(vec2(x + 23.0, cy), 19.0 + 3.5 * amount, icon, color);
+            if hover[i] > 0.0 && proximity < 1.0 {
+                let over = primary().alpha(0.22 * (1.0 - proximity));
+                p.dither(item, radius(), over.alpha(0.0), over, vec2(-1.0, 0.0), -hover[i], 2.0, DotStyle::Bayer);
+            }
+            p.icon(vec2(x + 23.0, cy), 19.0 + 3.5 * amount, icon, color.lerp(primary(), 0.6 * proximity));
         }
         if labels > 0.0 {
             paint_text(
@@ -149,7 +150,7 @@ pub fn toggle(
                 0.0,
                 image,
                 Rect::from_min_size(Vec2::ZERO, Vec2::splat(1.0)),
-                BLUE.fade(labels),
+                primary().fade(labels),
             );
         }
         paint_text(
@@ -165,7 +166,7 @@ pub fn toggle(
     let mut p = ui.painter();
     p.fill(
         Rect::from_center_size(c, Vec2::splat(34.0)),
-        10.0,
+        inset(),
         Color::white(if resp.hovered { 0.14 } else { 0.06 }),
     );
     p.stroke(
@@ -188,7 +189,7 @@ pub fn toggle(
         } else {
             Icon::ChevronLeft
         },
-        BLUE,
+        primary(),
     );
     resp.clicked
 }

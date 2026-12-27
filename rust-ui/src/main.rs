@@ -1,10 +1,8 @@
 //! ccrLauncher — native front-end.
 //!
 //! The entire interface is drawn by rust-glass (the crate in
-//! `liquid glass/crates/rust-glass`): its Panel, nav_list, Slider, Toggle,
-//! Segmented, ComboBox, TextEdit, modal, alert, Window, ScrollArea and
-//! toast widgets, with the real glass materials (REGULAR / THICK / CLEAR /
-//! LENS / BLOB) bending the wallpaper behind them.
+//! `vendor/rust-glass`): flat surfaces with ordered dithering over an
+//! animated background. The colors and shapes come from `theme.rs`.
 //!
 //! Launcher logic stays in the existing TypeScript backend
 //! (src/main), reached over the local bridge in src/main/bridge.ts.
@@ -21,6 +19,7 @@ use rust_glass::widgets::press::PressEffect;
 use rust_glass::WindowIcon;
 use serde_json::{json, Value};
 
+mod appearance;
 mod artwork;
 mod sidebar;
 mod frame;
@@ -29,10 +28,6 @@ mod theme;
 use theme::*;
 use backend::*;
 
-/// The launcher's action color, used for play buttons and live status.
-const GREEN: Color = Color::hex(0x59DD8C);
-/// Deep ink that sits on the green action color.
-const GREEN_INK: Color = Color::hex(0x07130B);
 /// Height of the floating top bar.
 const TOPBAR_H: f32 = 64.0;
 /// Room for full navigation labels, even at the minimum window size.
@@ -51,8 +46,6 @@ const NAV: [(Icon, &str); 7] = [
 ];
 const LOADERS: [&str; 5] = ["Vanilla", "Fabric", "Quilt", "Forge", "NeoForge"];
 const LOADER_IDS: [&str; 5] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
-const ACCENTS: [&str; 5] = ["Violet", "Emerald", "Cyan", "Amber", "Rose"];
-const ACCENT_IDS: [&str; 5] = ["violet", "emerald", "cyan", "amber", "rose"];
 const SORTS: [&str; 5] = ["Relevance", "Downloads", "Follows", "Newest", "Updated"];
 const SORT_IDS: [&str; 5] = ["relevance", "downloads", "follows", "newest", "updated"];
 const CATEGORIES: [&str; 9] = [
@@ -84,6 +77,8 @@ enum Msg {
 struct ModsState {
     query: String,
     last_searched: String,
+    /// The query as of the last keystroke, and when to search for it.
+    typed: String,
     search_at: f64,
     source_idx: usize,
     sort_idx: usize,
@@ -100,7 +95,14 @@ struct ModsState {
 struct LauncherApp {
     collapsed: bool,
     capturing: bool,
-    game_settings: bool,
+    /// Launcher, Appearance or Game & Java.
+    settings_tab: usize,
+    look: Appearance,
+    /// The look before a change that is not saved yet.
+    kept_look: Appearance,
+    /// Somebody chose this look. Until then it follows the old accent.
+    look_chosen: bool,
+    confirm_reset: bool,
     client: Option<Client>,
     client_error: String,
     last_try: f64,
@@ -123,7 +125,6 @@ struct LauncherApp {
 
     covers: HashMap<&'static str, ImageId>,
     cover_aspects: HashMap<&'static str, f32>,
-    wallpaper: Option<ImageId>,
     logo: Option<ImageId>,
     avatar: Option<ImageId>,
     avatar_name: String,
@@ -178,8 +179,6 @@ struct LauncherApp {
     set_max_held: bool,
     show_snapshots: bool,
     close_on_play: bool,
-    accent_idx: usize,
-    accent_changed_at: f64,
     java_label: String,
     cf_status_fetched: bool,
     mods: ModsState,
@@ -189,7 +188,7 @@ struct LauncherApp {
 fn toggle_at(ui: &mut Ui, source: impl std::hash::Hash, rect: Rect, on: &mut bool) -> bool {
     let before = *on;
     ui.in_rect(source, rect, |ui| {
-        ui.add(Toggle::new(on));
+        ui.add(Toggle::new(on).tint(secondary()));
     });
     *on != before
 }
@@ -206,14 +205,14 @@ fn setting_toggle_row(
     on: &mut bool,
 ) -> bool {
     let tile = Rect::from_min_size(
-        vec2(rect.min.x + 24.0, rect.center().y - 18.0),
+        vec2(rect.min.x, rect.center().y - 18.0),
         vec2(36.0, 36.0),
     );
     paint_icon_tile(ui, tile, icon, tint);
     let tx = tile.max.x + 12.0;
-    let text_w = (rect.max.x - 24.0 - 70.0 - tx).max(40.0);
+    let text_w = (rect.max.x - 70.0 - tx).max(40.0);
     let title = ellipsize(ui, title, 13.5, Weight::Semibold, text_w);
-    let desc = ellipsize(ui, desc, 10.5, Weight::Regular, text_w);
+    let desc = ellipsize(ui, desc, 12.0, Weight::Regular, text_w);
     paint_text(
         ui,
         vec2(tx, rect.center().y - 17.0),
@@ -226,12 +225,12 @@ fn setting_toggle_row(
         ui,
         vec2(tx, rect.center().y + 4.0),
         &desc,
-        10.5,
+        12.0,
         Weight::Regular,
-        Color::white(0.46),
+        Color::white(0.66),
     );
     let toggle_rect = Rect::from_min_size(
-        vec2(rect.max.x - 24.0 - 62.0, rect.center().y - 15.0),
+        vec2(rect.max.x - 60.0, rect.center().y - 15.0),
         vec2(62.0, 30.0),
     );
     toggle_at(ui, (source, "toggle"), toggle_rect, on)
@@ -256,10 +255,15 @@ fn paint_status_dot(ui: &mut Ui, center: Vec2, color: Color) {
 impl LauncherApp {
     fn new(demo: bool) -> Self {
         let (tx, rx) = channel();
+        let saved_look = if demo { None } else { theme::read_appearance() };
         LauncherApp {
             collapsed: !demo && theme::read_collapsed(),
             capturing: false,
-            game_settings: false,
+            settings_tab: 0,
+            look: saved_look.unwrap_or_default(),
+            kept_look: saved_look.unwrap_or_default(),
+            look_chosen: saved_look.is_some(),
+            confirm_reset: false,
             client: None,
             client_error: String::new(),
             last_try: -10.0,
@@ -278,7 +282,6 @@ impl LauncherApp {
             activity_open: false,
             covers: HashMap::new(),
             cover_aspects: HashMap::new(),
-            wallpaper: None,
             logo: None,
             avatar: None,
             avatar_name: String::new(),
@@ -323,22 +326,11 @@ impl LauncherApp {
             set_max_held: false,
             show_snapshots: false,
             close_on_play: false,
-            accent_idx: 0,
-            accent_changed_at: -10.0,
             java_label: String::new(),
             cf_status_fetched: false,
             mods: ModsState::default(),
             pending_onboarding: false,
         }
-    }
-
-    fn accent_color(&self) -> Color {
-        let name = self
-            .config
-            .as_ref()
-            .map(|c| c.settings.accent.as_str())
-            .unwrap_or("cyan");
-        accent_for(name)
     }
 
     fn active_instance(&self) -> Option<Instance> {
@@ -473,17 +465,14 @@ impl LauncherApp {
         self.set_max_mb = config.settings.memory_max_mb as f32;
         self.show_snapshots = config.settings.show_snapshots;
         self.close_on_play = config.settings.close_launcher_on_play;
-        self.accent_idx = ACCENT_IDS
-            .iter()
-            .position(|a| *a == config.settings.accent)
-            .unwrap_or(0);
-        if let Some(path) = self.bootstrap.as_ref().map(|b| b.paths.logs.clone()) {
-            let _ = path;
-        }
     }
 
     fn apply_bootstrap(&mut self, data: BootstrapData) {
         self.java_label = format_java(&data.java);
+        if !self.look_chosen {
+            self.look = Appearance::for_accent(&data.config.settings.accent);
+            self.kept_look = self.look;
+        }
         self.config = Some(data.config.clone());
         self.sync_settings_form(&data.config);
         self.bootstrap = Some(data);
@@ -494,7 +483,7 @@ impl LauncherApp {
         }
     }
 
-    fn handle_poll(&mut self, config_v: Value, tasks_v: Value, launch_v: Value, now: f64) {
+    fn handle_poll(&mut self, config_v: Value, tasks_v: Value, launch_v: Value) {
         self.poll_inflight = false;
         if let Ok(config) = from_value::<AppConfig>(&config_v) {
             // Text fields: only follow the backend while the user is not editing.
@@ -539,12 +528,6 @@ impl LauncherApp {
             }
             if !self.set_max_held {
                 self.set_max_mb = config.settings.memory_max_mb as f32;
-            }
-            if now - self.accent_changed_at > 2.0 {
-                self.accent_idx = ACCENT_IDS
-                    .iter()
-                    .position(|a| *a == config.settings.accent)
-                    .unwrap_or(self.accent_idx);
             }
             self.show_snapshots = config.settings.show_snapshots;
             self.close_on_play = config.settings.close_launcher_on_play;
@@ -725,16 +708,6 @@ struct LoaderVersion {
 
 fn loader_name(loader: &str) -> &str {
     LOADERS.iter().copied().find(|name| name.eq_ignore_ascii_case(loader)).unwrap_or(loader)
-}
-
-fn accent_for(name: &str) -> Color {
-    match name {
-        "emerald" => Color::hex(0x4ADE80),
-        "cyan" => Color::hex(0x22D3EE),
-        "amber" => Color::hex(0xFBBF24),
-        "rose" => Color::hex(0xFB7185),
-        _ => Color::hex(0xA78BFA),
-    }
 }
 
 fn format_java(java: &JavaInfo) -> String {
@@ -966,23 +939,31 @@ fn paint_centered(
     layout.size
 }
 
+/// Large titles, in dots if the look asks for them.
+fn paint_title(ui: &mut Ui, pos: Vec2, text: &str, size: f32, color: Color) {
+    let layout = ui.layout_text(text, &TextStyle::new(size).weight(Weight::Bold));
+    if look().dotted_titles {
+        ui.painter().text_dots(pos, &layout, color, (size / 16.0).round().max(1.0));
+    } else {
+        ui.painter().text(pos, &layout, color);
+    }
+}
+
+/// The name of a field or a value.
+fn paint_label(ui: &mut Ui, pos: Vec2, text: &str) {
+    paint_text(ui, pos, text, 12.0, Weight::Medium, Color::white(0.72));
+}
+
 fn ellipsize(ui: &mut Ui, text: &str, size: f32, weight: Weight, max_width: f32) -> String {
     let style = TextStyle::new(size).weight(weight);
-    if ui.layout_text(text, &style).size.x <= max_width {
+    let mut fits = |text: &str| ui.layout_text(text, &style).size.x <= max_width;
+    if fits(text) {
         return text.to_string();
     }
-    let mut out = String::new();
-    for ch in text.chars() {
-        let mut probe = out.clone();
-        probe.push(ch);
-        probe.push('…');
-        if ui.layout_text(&probe, &style).size.x > max_width && !out.is_empty() {
-            break;
-        }
-        out.push(ch);
-    }
-    out.push('…');
-    out
+    let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    let fitting = ends.partition_point(|&end| fits(&format!("{}…", &text[..end])));
+    let end = fitting.checked_sub(1).map_or(0, |i| ends[i]);
+    format!("{}…", text[..end].trim_end())
 }
 
 fn paint_chip(
@@ -1023,98 +1004,84 @@ fn paint_avatar(ui: &mut Ui, rect: Rect, avatar: Option<ImageId>, corner: f32) {
     }
 }
 
-fn paint_cover(ui: &mut Ui, rect: Rect, image: Option<ImageId>, aspect: f32, corner: f32) {
-    let accent = ui.ctx.theme.accent;
+/// Version artwork in the style of the look. `clear` shows the picture itself.
+fn paint_cover(ui: &mut Ui, rect: Rect, image: Option<ImageId>, aspect: f32, corner: f32, clear: f32) {
     let mut p = ui.painter();
-    if let Some(image) = image {
-        // Keep the scene below the title artwork in wide banners.
-        p.image(rect, corner, image, cover_uv(aspect, rect, 0.5), Color::WHITE);
-    } else {
-        p.gradient(
-            rect,
-            corner,
-            accent.alpha(0.55),
-            Color::hex(0x0B0B16),
-            vec2(0.4, 1.0),
-        );
+    let Some(image) = image else {
+        p.dither(rect, corner, primary(), ink(), vec2(0.4, 1.0), 0.0, 3.0, DotStyle::Bayer);
+        return;
+    };
+    // Keep the scene below the title artwork in wide banners.
+    let uv = cover_uv(aspect, rect, 0.5);
+    let artwork = look().artwork;
+    if artwork < 2 && clear < 1.0 {
+        p.image_dithered(rect, corner, image, uv, Color::WHITE, 2.0, artwork == 1);
+    }
+    if artwork == 2 || clear > 0.0 {
+        p.image(rect, corner, image, uv, Color::white(if artwork == 2 { 1.0 } else { clear }));
     }
 }
 
-fn cover_veil(ui: &mut Ui, rect: Rect, corner: f32, strong: bool) {
+/// Darkens the lower edge of artwork for the text on it.
+fn cover_veil(ui: &mut Ui, rect: Rect, corner: f32) {
+    ui.painter().dither(rect, corner, ink().alpha(0.0), ink().alpha(0.94), vec2(0.0, 2.2), 0.30, 2.0, DotStyle::Bayer);
+}
+
+/// A tile behind an icon or a letter, lighter towards the bottom.
+fn paint_tile(ui: &mut Ui, rect: Rect, tint: Color) {
     let mut p = ui.painter();
-    p.gradient(
-        rect,
-        corner,
-        Color::TRANSPARENT,
-        Color::black(if strong { 0.92 } else { 0.82 }),
-        vec2(0.0, 1.0),
-    );
-    p.gradient(
-        rect,
-        corner,
-        Color::black(0.35),
-        Color::TRANSPARENT,
-        vec2(0.0, 1.0),
-    );
-    p.stroke(rect, corner, 1.0, Color::white(0.10));
+    p.dither(rect, inset(), surface().lerp(tint, 0.10), surface().lerp(tint, 0.52),
+        vec2(0.25, 0.9), 0.12, 2.0, DotStyle::Bayer);
+    p.stroke(rect, inset(), 1.0, tint.alpha(0.45));
 }
 
 fn paint_icon_tile(ui: &mut Ui, rect: Rect, icon: Icon, tint: Color) {
-    let mut p = ui.painter();
-    p.gradient(
-        rect,
-        13.0,
-        tint.alpha(0.32),
-        tint.alpha(0.10),
-        vec2(0.3, 1.0),
-    );
-    p.stroke(rect, 13.0, 1.0, tint.alpha(0.22));
-    p.icon(rect.center(), rect.height() * 0.44, icon, tint);
+    paint_tile(ui, rect, tint);
+    ui.painter().icon(rect.center(), rect.height() * 0.46, icon, Color::WHITE);
 }
 
-fn paint_letter_tile(ui: &mut Ui, rect: Rect, letter: &str, accent: Color) {
-    {
-        let mut p = ui.painter();
-        p.gradient(
-            rect,
-            13.0,
-            accent.alpha(0.42),
-            accent.alpha(0.12),
-            vec2(0.3, 1.0),
-        );
-        p.stroke(rect, 13.0, 1.0, accent.alpha(0.28));
-    }
-    paint_centered(
-        ui,
-        rect,
-        letter,
-        rect.height() * 0.38,
-        Weight::Bold,
-        Color::WHITE,
-    );
+fn paint_letter_tile(ui: &mut Ui, rect: Rect, letter: &str, tint: Color) {
+    paint_tile(ui, rect, tint);
+    paint_centered(ui, rect, letter, rect.height() * 0.42, Weight::Bold, Color::WHITE);
 }
 
-/// Inserts thin spaces between characters so small caps read as tracked labels.
-fn tracked(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 2);
-    for (i, ch) in text.chars().enumerate() {
-        if i > 0 {
-            out.push('\u{2009}');
+/// The tint of a project, always the same for the same name.
+fn tint_for(name: &str) -> Color {
+    primary().lerp(secondary(), (hash_str(name) % 5) as f32 / 4.0)
+}
+
+/// What a button is for. It decides the colors.
+#[derive(Clone, Copy, PartialEq)]
+enum Tone {
+    /// Starts the game or an install.
+    Play,
+    Primary,
+    Accent,
+    Quiet,
+    Danger,
+}
+
+impl Tone {
+    /// Fill, fill under the pointer, outline and label.
+    fn colors(self) -> [Color; 4] {
+        match self {
+            Tone::Play => [secondary(), secondary().lerp(Color::WHITE, 0.40), Color::TRANSPARENT, ink()],
+            Tone::Primary => [primary(), primary().lerp(Color::WHITE, 0.40), Color::TRANSPARENT, ink()],
+            Tone::Accent => [primary().alpha(0.20), primary().alpha(0.48), primary().alpha(0.55), Color::WHITE],
+            Tone::Quiet => [Color::white(0.06), Color::white(0.20), Color::white(0.16), Color::white(0.90)],
+            Tone::Danger => [RED.alpha(0.14), RED.alpha(0.42), RED.alpha(0.50), Color::hex(0xFFD3D5)],
         }
-        out.push(ch);
     }
-    out
 }
 
-fn paint_tracked(
-    ui: &mut Ui,
-    pos: Vec2,
-    text: &str,
-    size: f32,
-    weight: Weight,
-    color: Color,
-) -> Vec2 {
-    paint_text(ui, pos, &tracked(text), size, weight, color)
+/// The face of a button. The lighter dots spread over it from the right.
+fn paint_face(ui: &mut Ui, rect: Rect, tone: Tone, hover: f32) {
+    let [fill, over, line, _] = tone.colors();
+    let mut p = ui.painter();
+    p.dither(rect, radius(), fill, over, vec2(1.0, 0.25), 0.80 - 1.80 * hover, 2.0, DotStyle::Bayer);
+    if line.a > 0.0 {
+        p.stroke(rect, radius(), 1.0, line);
+    }
 }
 
 fn badge_size(ui: &mut Ui, icon: Option<Icon>, text: &str, size: f32) -> Vec2 {
@@ -1141,17 +1108,13 @@ fn paint_badge(
     rect
 }
 
-#[allow(clippy::too_many_arguments)]
 fn capsule_button(
     ui: &mut Ui,
     source: impl std::hash::Hash,
     rect: Rect,
     label: &str,
     icon: Option<Icon>,
-    fill: Color,
-    hover_fill: Color,
-    border: Color,
-    text_color: Color,
+    tone: Tone,
 ) -> bool {
     let id = ui.make_id(source);
     let resp = ui.interact(id, rect, Sense::Click);
@@ -1165,13 +1128,10 @@ fn capsule_button(
     let icon_w = if icon.is_some() { 20.0 } else { 0.0 };
     let total = icon_w + layout.size.x;
     let mut x = press.rect.center().x - total * 0.5;
-    let fill = fill.lerp(hover_fill, press.hover);
+    let [.., text_color] = tone.colors();
+    paint_face(ui, press.rect, tone, press.hover);
     {
         let mut p = ui.painter();
-        p.fill(press.rect, RADIUS, fill);
-        if border.a > 0.0 {
-            p.stroke(press.rect, RADIUS, 1.0, border);
-        }
         if let Some(icon) = icon {
             p.icon(
                 vec2(x + 7.5, press.rect.center().y),
@@ -1193,35 +1153,30 @@ fn capsule_button(
     resp.clicked()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn icon_square_button(
     ui: &mut Ui,
     source: impl std::hash::Hash,
     rect: Rect,
     icon: Icon,
-    fill: Color,
-    hover_fill: Color,
-    border: Color,
-    color: Color,
+    tone: Tone,
 ) -> bool {
     let id = ui.make_id(source);
     let resp = ui.interact(id, rect, Sense::Click);
     ui.ctx.focusable(id);
     ui.ctx.access_label(id, icon.name().to_string());
     let press = PressEffect::update(ui.ctx, &resp, 0.6);
-    let fill = fill.lerp(hover_fill, press.hover);
-    {
-        let mut p = ui.painter();
-        p.fill(press.rect, RADIUS, fill);
-        if border.a > 0.0 {
-            p.stroke(press.rect, RADIUS, 1.0, border);
-        }
-        p.icon(press.rect.center(), 18.0, icon, color);
-    }
+    let [.., color] = tone.colors();
+    paint_face(ui, press.rect, tone, press.hover);
+    ui.painter().icon(press.rect.center(), 18.0, icon, color);
     if resp.hovered() {
         ui.ctx.cursor = Cursor::Pointer;
     }
     resp.clicked()
+}
+
+/// Ink below text that sits on the background.
+fn paint_plate(ui: &mut Ui, rect: Rect) {
+    ui.painter().fill(rect, radius(), ink().alpha(0.94));
 }
 
 /// A row heading with an optional link on the right. Returns true when the
@@ -1237,20 +1192,15 @@ fn section_header(
         let style = TextStyle::new(20.0).weight(Weight::Semibold);
         ui.layout_text(title, &style)
     };
-    let title_y = rect.center().y - title_layout.size.y * 0.5;
+    let count_layout = ui.layout_text(count.unwrap_or_default(), &TextStyle::new(12.5).weight(Weight::Medium));
+    let count_w = if count.is_some() { count_layout.size.x + 10.0 } else { 0.0 };
+    paint_plate(ui, Rect::from_min_size(vec2(rect.min.x, rect.center().y - 16.0),
+        vec2(title_layout.size.x + count_w + 24.0, 32.0)));
     {
         let mut p = ui.painter();
-        p.text(vec2(rect.min.x, title_y), &title_layout, Color::white(0.95));
-    }
-    if let Some(count) = count {
-        paint_text(
-            ui,
-            vec2(rect.min.x + title_layout.size.x + 10.0, rect.center().y - 6.5),
-            count,
-            12.5,
-            Weight::Medium,
-            Color::white(0.60),
-        );
+        let x = rect.min.x + 12.0;
+        p.text(vec2(x, rect.center().y - title_layout.size.y * 0.5), &title_layout, Color::white(0.95));
+        p.text(vec2(x + title_layout.size.x + 10.0, rect.center().y - 7.5), &count_layout, Color::white(0.72));
     }
     let Some((label, icon)) = link else {
         return false;
@@ -1259,7 +1209,7 @@ fn section_header(
         let style = TextStyle::new(13.0).weight(Weight::Semibold);
         ui.layout_text(label, &style)
     };
-    let link_w = layout.size.x + 22.0;
+    let link_w = layout.size.x + 38.0;
     let link_rect = Rect::from_min_size(
         vec2(rect.max.x - link_w, rect.center().y - 16.0),
         vec2(link_w, 32.0),
@@ -1269,7 +1219,8 @@ fn section_header(
     ui.ctx.focusable(id);
     ui.ctx.access_label(id, label.to_string());
     let color = Color::white(0.76).lerp(Color::WHITE, resp.hovered as u32 as f32);
-    let text_x = link_rect.max.x - link_w + 4.0;
+    let text_x = link_rect.max.x - link_w + 12.0;
+    paint_plate(ui, link_rect);
     {
         let mut p = ui.painter();
         p.text(
@@ -1290,21 +1241,24 @@ fn section_header(
     resp.clicked()
 }
 
-fn paint_card(ui: &mut Ui, rect: Rect, _corner: f32, hover: f32) {
-    ui.painter().fill(rect, RADIUS, SURFACE.alpha(0.88).lerp(BLUE.alpha(0.24), hover));
+/// A surface with a ramp of dots in the lower right corner, which spreads
+/// with `hover`.
+fn paint_card(ui: &mut Ui, rect: Rect, hover: f32) {
+    let look = look();
+    let fill = surface().alpha(look.opacity);
+    let mut p = ui.painter();
+    let (cell, style, reach) = if look.surface == 1 { (6.0, DotStyle::Halftone, 0.50) } else { (2.0, DotStyle::Bayer, 0.85) };
+    if look.surface < 2 {
+        let over = surface().lerp(primary(), 0.20).alpha(look.opacity);
+        p.dither(rect, radius(), fill, over, vec2(0.55, 0.75), reach - 0.70 * hover, cell, style);
+    } else {
+        p.fill(rect, radius(), fill.lerp(primary().alpha(look.opacity), 0.10 * hover));
+    }
+    p.stroke(rect, radius(), 1.0, primary().lerp(Color::WHITE, 0.4 - 0.4 * hover).alpha(0.14 + 0.50 * hover));
 }
 
-fn paint_card_header(ui: &mut Ui, card: Rect, kind: &str, title: &str, accent: Color) {
-    let icon = match kind {
-        "ACCOUNT" => Icon::User,
-        "PERFORMANCE" => Icon::Sliders,
-        "RUNTIME" => Icon::Flash,
-        "STARTUP" => Icon::Play,
-        "PREFERENCES" => Icon::Gear,
-        "INTEGRATIONS" => Icon::Grid,
-        _ => Icon::Window,
-    };
-    ui.painter().icon(card.min + vec2(34.0, 35.0), 21.0, icon, accent);
+fn paint_card_header(ui: &mut Ui, card: Rect, icon: Icon, title: &str) {
+    ui.painter().icon(card.min + vec2(34.0, 35.0), 21.0, icon, primary());
     paint_text(ui, card.min + vec2(55.0, 21.0), title, 20.0, Weight::Semibold, Color::WHITE);
 }
 
@@ -1331,12 +1285,6 @@ fn chip_tab(
     ui.ctx.focusable(id);
     ui.ctx.access_label(id, label.to_string());
     let hover = ui.ctx.animate_bool(id.with("hover"), resp.hovered, Tuning::SNAP);
-    let fill = if selected {
-        accent.alpha(0.20)
-    } else {
-        Color::white(0.05).lerp(Color::white(0.10), hover)
-    };
-
     let color = if selected {
         Color::WHITE
     } else {
@@ -1344,7 +1292,10 @@ fn chip_tab(
     };
     {
         let mut p = ui.painter();
-        p.fill(rect, RADIUS, fill);
+        let (fill, over) = if selected { (accent.alpha(0.18), accent.alpha(0.55)) } else { (Color::white(0.05), Color::white(0.18)) };
+        let reach = if selected { 0.45 } else { 1.1 - 1.0 * hover };
+        p.dither(rect, radius(), surface(), surface(), Vec2::ZERO, 0.0, 2.0, DotStyle::Bayer);
+        p.dither(rect, radius(), fill, over, vec2(0.0, 1.0), reach, 2.0, DotStyle::Bayer);
         p.text(
             vec2(
                 rect.center().x - layout.size.x * 0.5,
@@ -1392,15 +1343,10 @@ fn chip_tabs(
 }
 
 fn paint_empty_card(ui: &mut Ui, rect: Rect, icon: Icon, title: &str, message: &str) {
-    paint_card(ui, rect, 24.0, 0.0);
+    paint_card(ui, rect, 0.0);
     let accent = ui.ctx.theme.accent;
     let circle = Rect::from_center_size(rect.center() - vec2(0.0, 32.0), vec2(52.0, 52.0));
-    {
-        let mut p = ui.painter();
-        p.fill(circle, Corner::Capsule, accent.alpha(0.16));
-        p.stroke(circle, Corner::Capsule, 1.0, accent.alpha(0.28));
-        p.icon(circle.center(), 22.0, icon, Color::white(0.86));
-    }
+    paint_icon_tile(ui, circle, icon, accent);
     paint_centered(
         ui,
         Rect::from_center_size(rect.center() + vec2(0.0, 8.0), vec2(rect.width(), 24.0)),
@@ -1418,7 +1364,7 @@ fn paint_empty_card(ui: &mut Ui, rect: Rect, icon: Icon, title: &str, message: &
         message,
         12.0,
         Weight::Regular,
-        Color::white(0.50),
+        Color::white(0.66),
     );
 }
 
@@ -1430,7 +1376,7 @@ fn text_field_at(
     hint: &str,
 ) {
     ui.in_rect(source, rect, |ui| {
-        ui.add(TextEdit::new(text).hint(hint));
+        ui.add(TextEdit::new(text).hint(hint).width(rect.width()));
     });
 }
 
@@ -1450,15 +1396,6 @@ fn slider_at(
 }
 
 impl LauncherApp {
-    fn load_cover(&self, ctx: &mut Context, key: &str, bytes: &[u8]) -> Option<(ImageId, f32)> {
-        let img = image::load_from_memory(bytes).ok()?;
-        let rgba = artwork::scene(&img.into_rgba8(), 1440)?;
-        let (w, h) = rgba.dimensions();
-        let id = ctx.add_image(w, h, rgba.into_raw());
-        let _ = key;
-        Some((id, w as f32 / h as f32))
-    }
-
     fn cover_image(&self, version: &str) -> Option<ImageId> {
         self.covers.get(cover_key(version)).copied()
     }
@@ -1489,8 +1426,7 @@ impl LauncherApp {
 
 impl App for LauncherApp {
     fn setup(&mut self, ctx: &mut Context) {
-        ctx.theme.dark = true;
-        ctx.theme.accent = accent_for("cyan");
+        self.look.apply(&mut ctx.theme, false);
         ctx.theme.glass_tint = 0.28;
         ctx.theme.body_size = 14.5;
         ctx.theme.caption_size = 12.0;
@@ -1530,21 +1466,21 @@ impl App for LauncherApp {
                 include_bytes!("../../src/renderer/src/assets/covers/other.png"),
             ),
         ];
-        for (key, bytes) in covers {
-            if let Some((id, aspect)) = self.load_cover(ctx, key, bytes) {
-                self.covers.insert(key, id);
-                self.cover_aspects.insert(key, aspect);
+        // Decoding is most of the time to the first frame.
+        std::thread::scope(|scope| {
+            let decode = |bytes: &[u8]| artwork::scene(&image::load_from_memory(bytes).ok()?.into_rgba8(), 1440);
+            for (key, image) in covers.map(|(key, bytes)| (key, scope.spawn(move || decode(bytes)))) {
+                if let Ok(Some(rgba)) = image.join() {
+                    let (w, h) = rgba.dimensions();
+                    self.covers.insert(key, ctx.add_image(w, h, rgba.into_raw()));
+                    self.cover_aspects.insert(key, w as f32 / h as f32);
+                }
             }
-        }
+        });
         if let Ok(img) = image::load_from_memory(include_bytes!("../../logo/white.png")) {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
             self.logo = Some(ctx.add_image(w, h, rgba.into_raw()));
-        }
-        if let Ok(img) = image::load_from_memory(include_bytes!("../assets/wallpaper.jpg")) {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            self.wallpaper = Some(ctx.add_image(w, h, rgba.into_raw()));
         }
         self.sync_avatar(ctx);
         if self.demo {
@@ -1571,7 +1507,7 @@ impl App for LauncherApp {
                     tasks,
                     launch,
                 } => {
-                    self.handle_poll(config, tasks, launch, now);
+                    self.handle_poll(config, tasks, launch);
                 }
                 Msg::Rpc { label, res } => self.handle_rpc(&label, res, ctx, now),
             }
@@ -1593,14 +1529,10 @@ impl App for LauncherApp {
             self.request_bootstrap();
         }
 
-        ctx.theme.dark = true;
-        ctx.theme.accent = self.accent_color();
-        ctx.theme.body_size = 14.5;
-        ctx.theme.caption_size = 12.0;
-        ctx.theme.title_size = 28.0;
+        // The game gets the whole GPU while it runs.
+        self.look.apply(&mut ctx.theme, self.launch.status == "running");
         self.sync_avatar(ctx);
-
-        self.draw_wallpaper(ctx);
+        self.draw_background(ctx);
 
         let onboarded = self.config.as_ref().map(|c| c.onboarded).unwrap_or(true);
         let draggable = self.bootstrap.is_some() && onboarded && !self.activity_open
@@ -1625,14 +1557,16 @@ impl App for LauncherApp {
 
         self.main_layout(ctx, controls);
         self.poll_backend(ctx, now);
+        self.keep_look(ctx);
     }
 }
 
 impl LauncherApp {
     fn poll_backend(&mut self, ctx: &mut Context, now: f64) {
         if self.client.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(700));
-            if !self.poll_inflight && now - self.last_poll > 0.7 {
+            let every = if ctx.input.focused { 0.7 } else { 2.0 };
+            ctx.request_repaint_after(Duration::from_secs_f64(every));
+            if !self.poll_inflight && now - self.last_poll >= every {
                 self.last_poll = now;
                 self.poll_inflight = true;
                 if let Some(client) = self.client.clone() {
@@ -1660,32 +1594,32 @@ impl LauncherApp {
         }
     }
 
-    fn draw_wallpaper(&self, ctx: &mut Context) {
+    fn draw_background(&self, ctx: &mut Context) {
         let screen = ctx.screen;
-        if let Some(image) = self.wallpaper {
-            let aspect = 1920.0 / 1080.0;
-            let uv = cover_uv(aspect, screen, 0.5);
-            let border = vec2(64.0, 64.0);
-            let rect = Rect {
-                min: screen.min,
-                max: screen.max + border,
-            };
-            ctx.background().image(rect, 0.0, image, uv, Color::WHITE);
-        } else {
-            ctx.background().gradient(
-                screen.expand(64.0),
-                0.0,
-                Color::hex(0x0A1520),
-                Color::hex(0x07131A),
-                vec2(0.4, 1.0),
-            );
+        let look = self.look;
+        ctx.clear_color = ink();
+        let mut p = ctx.background();
+        p.pattern(screen, 0.0, look.background as u32, look.dot_size, DOTS[look.dots].1, look.strength);
+        // Titles sit on the background, so it is calm behind them.
+        let top = Rect { min: screen.min, max: vec2(screen.max.x, screen.min.y + 150.0) };
+        p.dither(top, 0.0, ink().alpha(0.94), ink().alpha(0.0), vec2(0.0, 1.8), 0.95, look.dot_size, DotStyle::Bayer);
+    }
+
+    /// Saves a change of the look once the pointer lets go of the control.
+    fn keep_look(&mut self, ctx: &Context) {
+        if ctx.input.down || self.look == self.kept_look {
+            return;
         }
-        ctx.background().fill(screen.expand(64.0), 0.0, INK.alpha(0.63));
+        self.look = self.look.checked();
+        self.kept_look = self.look;
+        self.look_chosen = true;
+        if !self.demo {
+            theme::save_appearance(&self.look);
+        }
     }
 
     fn connecting_page(&mut self, ctx: &mut Context) {
         let area = ctx.screen.shrink(24.0);
-        let accent = ctx.theme.accent;
         let logo = self.logo;
         let status = if self.client.is_none() {
             "Looking for the launcher backend…"
@@ -1729,20 +1663,11 @@ impl LauncherApp {
                     Weight::Bold,
                     Color::white(0.97),
                 );
-                paint_centered(
-                    ui,
-                    Rect::from_center_size(vec2(cx, base.min.y + 126.0), vec2(cw, 12.0)),
-                    &tracked("STARTING UP"),
-                    9.0,
-                    Weight::Semibold,
-                    accent,
-                );
-
-                let style = TextStyle::new(11.5).weight(Weight::Regular);
+                let style = TextStyle::new(12.0).weight(Weight::Regular);
                 let layout = ui.layout_text(status, &style);
                 let row_w = 24.0 + 8.0 + layout.size.x;
                 let row_x = cx - row_w * 0.5;
-                let row_y = base.min.y + 162.0;
+                let row_y = base.min.y + 146.0;
                 let spinner_rect = Rect::from_center_size(
                     vec2(row_x + 12.0, row_y),
                     vec2(24.0, 24.0),
@@ -1754,19 +1679,19 @@ impl LauncherApp {
                     ui,
                     vec2(row_x + 32.0, row_y - layout.size.y * 0.5),
                     status,
-                    11.5,
+                    12.0,
                     Weight::Regular,
                     Color::white(0.72),
                 );
                 if !error.is_empty() {
-                    let err = ellipsize(ui, &error, 10.0, Weight::Regular, cw - 56.0);
+                    let err = ellipsize(ui, &error, 11.5, Weight::Regular, cw - 56.0);
                     paint_centered(
                         ui,
-                        Rect::from_center_size(vec2(cx, base.min.y + 194.0), vec2(cw, 14.0)),
+                        Rect::from_center_size(vec2(cx, base.min.y + 186.0), vec2(cw, 14.0)),
                         &err,
-                        10.0,
+                        11.5,
                         Weight::Regular,
-                        Color::hex(0xFB7185).alpha(0.85),
+                        RED.alpha(0.85),
                     );
                 }
             });
@@ -1774,7 +1699,6 @@ impl LauncherApp {
 
     fn onboarding(&mut self, ctx: &mut Context) {
         let area = ctx.screen.shrink(24.0);
-        let accent = ctx.theme.accent;
         let logo = self.logo;
         let cw: f32 = 640.0;
         let ch: f32 = 438.0;
@@ -1811,15 +1735,7 @@ impl LauncherApp {
                 }
                 paint_centered(
                     ui,
-                    Rect::from_center_size(vec2(cx, base.min.y + 112.0), vec2(width, 12.0)),
-                    &tracked("WELCOME TO CCRLAUNCHER"),
-                    9.5,
-                    Weight::Semibold,
-                    accent,
-                );
-                paint_centered(
-                    ui,
-                    Rect::from_center_size(vec2(cx, base.min.y + 144.0), vec2(width, 38.0)),
+                    Rect::from_center_size(vec2(cx, base.min.y + 126.0), vec2(width, 38.0)),
                     "Choose your username",
                     30.0,
                     Weight::Bold,
@@ -1827,29 +1743,22 @@ impl LauncherApp {
                 );
                 paint_centered(
                     ui,
-                    Rect::from_center_size(vec2(cx, base.min.y + 180.0), vec2(width, 16.0)),
+                    Rect::from_center_size(vec2(cx, base.min.y + 164.0), vec2(width, 16.0)),
                     "Pick the name you'll play with. You can change it later in Settings.",
-                    11.5,
+                    12.0,
                     Weight::Regular,
-                    Color::white(0.52),
+                    Color::white(0.66),
                 );
 
                 // ---- Username ----------------------------------------
                 let inner_w = (width - 96.0).max(200.0);
                 let left = cx - inner_w * 0.5;
-                paint_tracked(
-                    ui,
-                    vec2(left + 1.0, base.min.y + 222.0),
-                    "USERNAME",
-                    9.0,
-                    Weight::Semibold,
-                    Color::white(0.42),
-                );
+                paint_label(ui, vec2(left + 1.0, base.min.y + 212.0), "Username");
                 text_field_at(
                     ui,
                     "onboarding-name",
                     Rect::from_min_size(
-                        vec2(left, base.min.y + 238.0),
+                        vec2(left, base.min.y + 232.0),
                         vec2(inner_w, 40.0),
                     ),
                     &mut name,
@@ -1875,10 +1784,7 @@ impl LauncherApp {
                     primary_rect,
                     "Create offline profile",
                     Some(Icon::Check),
-                    GREEN,
-                    GREEN.lerp(Color::WHITE, 0.16),
-                    Color::TRANSPARENT,
-                    GREEN_INK,
+                    Tone::Play,
                 ) {
                     submitted = true;
                 }
@@ -1888,10 +1794,7 @@ impl LauncherApp {
                     secondary_rect,
                     "Sign in with Microsoft",
                     Some(Icon::User),
-                    Color::white(0.06),
-                    Color::white(0.13),
-                    Color::white(0.13),
-                    Color::white(0.86),
+                    Tone::Quiet,
                 ) {
                     signin = true;
                 }
@@ -1899,9 +1802,9 @@ impl LauncherApp {
                     ui,
                     Rect::from_center_size(vec2(cx, base.min.y + 378.0), vec2(inner_w, 14.0)),
                     "Offline profiles can't join servers that require a Microsoft account.",
-                    10.5,
+                    12.0,
                     Weight::Regular,
-                    Color::white(0.40),
+                    Color::white(0.66),
                 );
             });
         self.onboarding_name = name;
@@ -1947,14 +1850,13 @@ impl LauncherApp {
             max: main_rect.max,
         };
 
-        // Page first (glass bends what is behind it), bars on top.
         let now = ctx.time as f64;
         let page = self.page;
         match page {
             0 => self.home_page(ctx, content, now),
             1 => self.instances_page(ctx, content, now),
             2..=5 => self.mods_page(ctx, content, now),
-            _ => self.settings_page(ctx, content, now),
+            _ => self.settings_page(ctx, content),
         }
 
         self.sidebar(ctx, rail);
@@ -1966,6 +1868,8 @@ impl LauncherApp {
         self.mod_detail_sheet(ctx);
         self.activity_window(ctx);
         let mut confirm = self.confirm_delete;
+        // The last button of an alert takes the accent.
+        let accent = std::mem::replace(&mut ctx.theme.accent, RED);
         let picked = alert(
             ctx,
             Id::new("confirm-delete-instance"),
@@ -1975,6 +1879,18 @@ impl LauncherApp {
             &["Cancel", "Delete"],
         );
         self.confirm_delete = confirm;
+        let reset = alert(
+            ctx,
+            Id::new("confirm-reset-look"),
+            &mut self.confirm_reset,
+            "Reset the appearance?",
+            "Your colors, background and surfaces go back to the defaults.",
+            &["Cancel", "Reset"],
+        );
+        ctx.theme.accent = accent;
+        if reset == Some(1) {
+            self.look = Appearance::default();
+        }
         if picked == Some(1) {
             if let Some(id) = self.detail_id.clone() {
                 self.call_async("deleteInstance", "deleteInstance", json!([id]), 60);
@@ -1988,10 +1904,9 @@ impl LauncherApp {
     }
 
     fn sidebar(&mut self, ctx: &mut Context, rect: Rect) {
-        let accent = BLUE;
         let mut clicked = None;
         let labels = ((rect.width() - 154.0) / 22.0).clamp(0.0, 1.0);
-        Panel::new("sidebar", rect).corner(RADIUS).material(Material::THICK)
+        Panel::new("sidebar", rect).corner(radius()).material(Material::THICK)
             .padding(0.0).show(ctx, |ui| {
             let x = rect.min.x + 12.0;
             let w = rect.width() - 24.0;
@@ -2005,15 +1920,15 @@ impl LauncherApp {
                 let resp = ui.interact(id, create, Sense::Click);
                 ui.ctx.focusable(id);
                 ui.ctx.access_label(id, "New instance");
-                ui.painter().fill(create, RADIUS, BLUE);
-                ui.painter().icon(create.center(), 18.0, Icon::Plus, INK);
+                let hover = ui.ctx.animate_bool(id.with("hover"), resp.hovered, Tuning::SNAP);
+                paint_face(ui, create, Tone::Primary, hover);
+                ui.painter().icon(create.center(), 18.0, Icon::Plus, ink());
                 if resp.hovered() {
                     ui.ctx.cursor = Cursor::Pointer;
                     tooltip(ui.ctx, id, create, "New instance");
                 }
                 if resp.clicked() { self.open_create(); }
-            } else if capsule_button(ui, "nav-create", create, "New instance", Some(Icon::Plus),
-                accent, accent.lerp(Color::WHITE, 0.15), Color::TRANSPARENT, INK) {
+            } else if capsule_button(ui, "nav-create", create, "New instance", Some(Icon::Plus), Tone::Primary) {
                 self.open_create();
             }
         });
@@ -2034,7 +1949,7 @@ impl LauncherApp {
             3 => ("Shaders", "Lighting, shadows and atmosphere"),
             4 => ("Resource Packs", "Textures, models and sound packs"),
             5 => ("Data Packs", "World generation, recipes and mechanics"),
-            _ => ("Settings", if self.game_settings { "Memory, Java and launch options" } else { "Profile, preferences and storage" }),
+            _ => ("Settings", ["Profile, preferences and storage", "Colors, dots and animated backgrounds", "Memory, Java and launch options"][self.settings_tab]),
         };
         let username = self
             .config
@@ -2051,7 +1966,7 @@ impl LauncherApp {
         let message = self.launch.message.clone().unwrap_or_default();
         let active_tasks = self.tasks.iter().filter(|t| t.status == "active").count();
         let activity_open = self.activity_open;
-        let accent = self.accent_color();
+        let accent = primary();
         let mut go_settings = false;
         let mut toggle_activity = false;
 
@@ -2062,7 +1977,7 @@ impl LauncherApp {
                     (title.to_string(), subtitle.to_string())
                 };
                 let heading = ellipsize(ui, &heading, 28.0, Weight::Bold, rect.width() - 420.0);
-                paint_text(ui, rect.min, &heading, 28.0, Weight::Bold, Color::WHITE);
+                paint_title(ui, rect.min, &heading, 28.0, Color::WHITE);
                 paint_text(ui, rect.min + vec2(1.0, 40.0), &caption,
                     13.0, Weight::Medium, Color::white(0.66));
 
@@ -2080,7 +1995,7 @@ impl LauncherApp {
                     let label = if status == "running" {
                         "Running".to_string()
                     } else if !message.is_empty() {
-                        ellipsize(ui, &message, 9.5, Weight::Semibold, 120.0)
+                        ellipsize(ui, &message, 11.5, Weight::Semibold, 120.0)
                     } else {
                         "Starting…".to_string()
                     };
@@ -2094,9 +2009,9 @@ impl LauncherApp {
                         Some(if status == "running" { Icon::Play } else { Icon::Download }),
                         &label,
                         10.0,
-                        GREEN.alpha(0.12),
-                        GREEN.alpha(0.28),
-                        GREEN,
+                        secondary().alpha(0.12),
+                        secondary().alpha(0.28),
+                        secondary(),
                     );
                 }
 
@@ -2164,7 +2079,7 @@ impl LauncherApp {
                     ui,
                     vec2(face.max.x + 9.0, account.min.y + 22.0),
                     if mode == "online" { "Microsoft profile" } else { "Offline profile" },
-                    10.5,
+                    12.0,
                     Weight::Regular,
                     Color::white(0.65),
                 );
@@ -2172,7 +2087,7 @@ impl LauncherApp {
                     vec2(account.max.x - 14.0, account.center().y),
                     10.0,
                     Icon::ChevronDown,
-                    Color::white(0.4),
+                    Color::white(0.66),
                 );
                 if resp.hovered() {
                     ui.ctx.cursor = Cursor::Pointer;
@@ -2186,7 +2101,7 @@ impl LauncherApp {
             self.activity_open = !self.activity_open;
         }
         if go_settings {
-            self.game_settings = false;
+            self.settings_tab = 0;
             self.page = 6;
             ctx.request_relayout();
         }
@@ -2231,18 +2146,21 @@ impl LauncherApp {
         let pad = 36.0;
         let x = rect.min.x + pad;
         let btn_y = rect.max.y - pad - 46.0;
-        paint_cover(ui, rect, image, aspect, RADIUS);
-        // Keep white controls readable against light version artwork.
-        ui.painter().gradient(rect, RADIUS, INK, Color::TRANSPARENT, vec2(0.84, 0.0));
+        paint_cover(ui, rect, image, aspect, radius(), 0.0);
+        {
+            // Solid behind the text, which needs the same room at every width.
+            let mut p = ui.painter();
+            p.dither(rect, radius(), ink(), ink().alpha(0.0), vec2(1.4, -0.35), 1.4 * 390.0 / rect.width(), 3.0, DotStyle::Bayer);
+            p.stroke(rect, radius(), 1.0, primary().alpha(0.30));
+        }
         let running = self.launch.status == "running";
         let state = if running { "Running" } else if busy { "Launching…" } else { "Ready to play" };
-        paint_status_dot(ui, vec2(x + 6.0, rect.min.y + 38.0), GREEN);
+        paint_status_dot(ui, vec2(x + 6.0, rect.min.y + 38.0), secondary());
         paint_text(ui, vec2(x + 21.0, rect.min.y + 29.0), state, 13.0, Weight::Semibold, Color::WHITE);
 
         let size = (rect.width() * 0.047).clamp(36.0, 54.0);
         let title = ellipsize(ui, &instance.name, size, Weight::Bold, rect.width() * 0.78);
-        paint_text(ui, vec2(x - 2.0, btn_y - 62.0 - size * 1.25),
-            &title, size, Weight::Bold, Color::WHITE);
+        paint_title(ui, vec2(x - 2.0, btn_y - 62.0 - size * 1.25), &title, size, Color::WHITE);
         let loader = LOADERS.iter().find(|l| l.eq_ignore_ascii_case(&instance.loader))
             .copied().unwrap_or(&instance.loader);
         let meta = format!("Minecraft {}    /    {}    /    {} mods    /    {} played",
@@ -2253,10 +2171,6 @@ impl LauncherApp {
         let play_rect = Rect::from_min_size(vec2(rect.min.x + pad, btn_y), vec2(168.0, 46.0));
         let manage_rect = Rect::from_min_size(vec2(play_rect.max.x + 10.0, btn_y), vec2(126.0, 46.0));
         let folder_rect = Rect::from_min_size(vec2(manage_rect.max.x + 10.0, btn_y), vec2(46.0, 46.0));
-        {
-            let mut p = ui.painter();
-            p.shadow(play_rect, 14.0, 18.0, GREEN.alpha(0.20));
-        }
         let play_label = if busy { state } else { "Play now" };
         let play_clicked = capsule_button(
             ui,
@@ -2264,10 +2178,7 @@ impl LauncherApp {
             play_rect,
             play_label,
             Some(if busy { Icon::Download } else { Icon::Play }),
-            GREEN,
-            GREEN.lerp(Color::WHITE, 0.16),
-            Color::TRANSPARENT,
-            GREEN_INK,
+            Tone::Play,
         );
         let manage_clicked = capsule_button(
             ui,
@@ -2275,20 +2186,14 @@ impl LauncherApp {
             manage_rect,
             "Manage",
             Some(Icon::Sliders),
-            Color::white(0.075),
-            Color::white(0.14),
-            Color::white(0.16),
-            Color::white(0.92),
+            Tone::Quiet,
         );
         let folder_clicked = icon_square_button(
             ui,
             "home-hero-folder",
             folder_rect,
             Icon::Folder,
-            Color::white(0.075),
-            Color::white(0.14),
-            Color::white(0.16),
-            Color::white(0.80),
+            Tone::Quiet,
         );
 
         if play_clicked {
@@ -2315,7 +2220,7 @@ impl LauncherApp {
         let active = self.active_instance();
         let featured = self.home_mods.clone();
         let instances = config.instances;
-        let accent = self.accent_color();
+        let accent = primary();
         let busy = matches!(
             self.launch.status.as_str(),
             "running" | "preparing" | "downloading"
@@ -2336,7 +2241,7 @@ impl LauncherApp {
                             self.home_hero(ui, hero_rect, instance, busy)
                         }
                         None => {
-                            paint_card(ui, hero_rect, 26.0, 0.0);
+                            paint_card(ui, hero_rect, 0.0);
                             paint_text(
                                 ui,
                                 vec2(hero_rect.min.x + 30.0, hero_rect.center().y - 40.0),
@@ -2351,7 +2256,7 @@ impl LauncherApp {
                                 "Create a world, pick a loader and start playing in one click.",
                                 13.0,
                                 Weight::Regular,
-                                Color::white(0.55),
+                                Color::white(0.66),
                             );
                             if capsule_button(
                                 ui,
@@ -2362,10 +2267,7 @@ impl LauncherApp {
                                 ),
                                 "New instance",
                                 Some(Icon::Plus),
-                                GREEN,
-                                GREEN.lerp(Color::WHITE, 0.15),
-                                Color::TRANSPARENT,
-                                GREEN_INK,
+                                Tone::Play,
                             ) {
                                 self.open_create();
                             }
@@ -2412,17 +2314,17 @@ impl LauncherApp {
                         let hover = ui.ctx.animate_bool(id.with("hover"), resp.hovered, Tuning::SNAP);
                         let image = self.cover_image(&instance.game_version);
                         let aspect = self.cover_aspect(&instance.game_version);
-                        paint_card(ui, r, 18.0, hover);
+                        paint_card(ui, r, hover);
                         let art = Rect::from_min_size(r.min + vec2(6.0, 6.0),
                             vec2(tile_w - 12.0, r.height() - 73.0));
-                        paint_cover(ui, art, image, aspect, INSET);
+                        paint_cover(ui, art, image, aspect, inset(), hover);
                         paint_badge(ui, art.min + vec2(10.0, 10.0), None,
-                            loader_name(&instance.loader), 11.5, INK.alpha(0.85), Color::TRANSPARENT, Color::WHITE);
+                            loader_name(&instance.loader), 11.5, ink().alpha(0.85), Color::TRANSPARENT, Color::WHITE);
                         if instance.pinned.unwrap_or(false) {
                             let center = vec2(art.max.x - 24.0, art.min.y + 23.0);
                             let mut p = ui.painter();
-                            p.fill(Rect::from_center_size(center, vec2(28.0, 28.0)), 10.0, Color::black(0.65));
-                            p.icon(center, 16.0, Icon::Star, Color::hex(0xFFCE69));
+                            p.fill(Rect::from_center_size(center, vec2(28.0, 28.0)), inset(), ink().alpha(0.88));
+                            p.icon(center, 16.0, Icon::Star, AMBER);
                         }
                         let title = ellipsize(ui, &instance.name, 17.0, Weight::Semibold, tile_w - 60.0);
                         paint_text(ui, vec2(r.min.x + 16.0, art.max.y + 9.0), &title,
@@ -2451,18 +2353,10 @@ impl LauncherApp {
                         ui.ctx.focusable(id);
                         ui.ctx.access_label(id, "New instance");
                         let hover = ui.ctx.animate_bool(id.with("hover"), resp.hovered, Tuning::SNAP);
-                        paint_card(ui, r, 22.0, hover);
-                        {
-                            let mut p = ui.painter();
-                            p.stroke(r, 22.0, 1.0, accent.alpha(0.18 + 0.32 * hover));
-                        }
+                        paint_card(ui, r, hover);
                         let plus =
                             Rect::from_center_size(vec2(r.center().x, r.center().y - 22.0), vec2(44.0, 44.0));
-                        {
-                            let mut p = ui.painter();
-                            p.fill(plus, Corner::Capsule, accent.alpha(0.16 + 0.12 * hover));
-                            p.icon(plus.center(), 19.0, Icon::Plus, Color::white(0.88));
-                        }
+                        paint_icon_tile(ui, plus, Icon::Plus, accent);
                         paint_centered(
                             ui,
                             Rect::from_center_size(
@@ -2481,9 +2375,9 @@ impl LauncherApp {
                                 vec2(r.width(), 16.0),
                             ),
                             "Vanilla · Fabric · Forge",
-                            10.0,
+                            11.5,
                             Weight::Regular,
-                            Color::white(0.42),
+                            Color::white(0.66),
                         );
                         if resp.hovered {
                             ui.ctx.cursor = Cursor::Pointer;
@@ -2539,7 +2433,7 @@ impl LauncherApp {
                             ui.ctx.access_label(id, format!("{} by {}", m.name, m.author));
                             let hover =
                                 ui.ctx.animate_bool(id.with("hover"), resp.hovered, Tuning::SNAP);
-                            paint_card(ui, r, 20.0, hover);
+                            paint_card(ui, r, hover);
                             let tile = Rect::from_min_size(r.min + vec2(14.0, 20.0), vec2(52.0, 52.0));
                             let icons = [
                                 Icon::Drop,
@@ -2550,14 +2444,7 @@ impl LauncherApp {
                                 Icon::Palette,
                             ];
                             let icon = icons[(hash_str(&m.name) as usize) % icons.len()];
-                            let tints = [
-                                GREEN,
-                                accent,
-                                Color::hex(0x64B5F6),
-                                Color::hex(0xF6C860),
-                            ];
-                            let tint = tints[(hash_str(&m.slug) as usize) % tints.len()];
-                            paint_icon_tile(ui, tile, icon, tint);
+                            paint_icon_tile(ui, tile, icon, tint_for(&m.slug));
                             let text_x = tile.max.x + 12.0;
                             let title_w = (r.max.x - 88.0 - text_x).max(40.0);
                             let title = ellipsize(ui, &m.name, 13.5, Weight::Semibold, title_w);
@@ -2574,23 +2461,23 @@ impl LauncherApp {
                                 m.author,
                                 format_downloads(m.downloads)
                             );
-                            let sub = ellipsize(ui, &sub, 10.5, Weight::Regular, r.max.x - 88.0 - text_x);
+                            let sub = ellipsize(ui, &sub, 12.0, Weight::Regular, r.max.x - 88.0 - text_x);
                             paint_text(
                                 ui,
                                 vec2(text_x, r.min.y + 42.0),
                                 &sub,
-                                10.5,
+                                12.0,
                                 Weight::Regular,
-                                Color::white(0.48),
+                                Color::white(0.66),
                             );
-                            let summary = ellipsize(ui, &m.summary, 10.5, Weight::Regular, r.max.x - 24.0 - text_x);
+                            let summary = ellipsize(ui, &m.summary, 12.0, Weight::Regular, r.max.x - 24.0 - text_x);
                             paint_text(
                                 ui,
                                 vec2(text_x, r.min.y + 60.0),
                                 &summary,
-                                10.5,
+                                12.0,
                                 Weight::Regular,
-                                Color::white(0.36),
+                                Color::white(0.66),
                             );
                             let get_rect = Rect::from_min_size(
                                 vec2(r.max.x - 14.0 - 62.0, r.center().y - 16.0),
@@ -2602,10 +2489,7 @@ impl LauncherApp {
                                 get_rect,
                                 "Get",
                                 Some(Icon::Plus),
-                                accent.alpha(0.16),
-                                accent.alpha(0.28),
-                                accent.alpha(0.32),
-                                Color::white(0.95),
+                                Tone::Accent,
                             );
                             if resp.hovered {
                                 ui.ctx.cursor = Cursor::Pointer;
@@ -2626,7 +2510,7 @@ impl LauncherApp {
         });
     }
 
-    fn instance_grid_card(&mut self, ui: &mut Ui, r: Rect, instance: &Instance, accent: Color) {
+    fn instance_grid_card(&mut self, ui: &mut Ui, r: Rect, instance: &Instance) {
         let id = ui.make_id(("instance-card", &instance.id));
         let resp = ui.interact(id, r, Sense::Click);
         ui.ctx.focusable(id);
@@ -2634,37 +2518,34 @@ impl LauncherApp {
         self.instance_menu(ui, &resp, instance);
         let hover = ui.ctx.animate_bool(id.with("hover"), resp.hovered, Tuning::SNAP);
 
-        paint_card(ui, r, 22.0, hover);
-        if hover > 0.01 {
-            ui.painter().stroke(r, 22.0, 1.0, accent.alpha(0.35 * hover));
-        }
+        paint_card(ui, r, hover);
 
         let cover = Rect::from_min_size(r.min + vec2(10.0, 10.0), vec2(r.width() - 20.0, 156.0));
         let image = self.cover_image(&instance.game_version);
         let aspect = self.cover_aspect(&instance.game_version);
-        paint_cover(ui, cover, image, aspect, INSET);
+        paint_cover(ui, cover, image, aspect, inset(), hover);
         let loader = loader_name(&instance.loader);
         paint_badge(
             ui,
             cover.min + vec2(10.0, 10.0),
             None,
-            &loader,
-            8.5,
-            Color::black(0.45),
-            Color::white(0.15),
+            loader,
+            11.5,
+            ink().alpha(0.88),
+            primary().alpha(0.35),
             Color::white(0.86),
         );
         if instance.pinned.unwrap_or(false) {
-            let star_w = badge_size(ui, Some(Icon::Star), "", 8.5).x;
+            let star_w = badge_size(ui, Some(Icon::Star), "", 11.5).x;
             paint_badge(
                 ui,
                 vec2(cover.max.x - 10.0 - star_w, cover.min.y + 10.0),
                 Some(Icon::Star),
                 "",
-                8.5,
-                Color::black(0.45),
-                Color::white(0.15),
-                Color::hex(0xF6C860),
+                11.5,
+                ink().alpha(0.88),
+                primary().alpha(0.35),
+                AMBER,
             );
         }
 
@@ -2680,15 +2561,15 @@ impl LauncherApp {
         );
         let meta = format!(
             "Minecraft {}  ·  {}",
-            instance.game_version, instance.loader
+            instance.game_version, loader
         );
         paint_text(
             ui,
             vec2(tx, cover.max.y + 41.0),
             &meta,
-            11.5,
+            12.0,
             Weight::Regular,
-            Color::white(0.52),
+            Color::white(0.66),
         );
         let stats = format!(
             "{} mods  ·  {} played  ·  {}",
@@ -2700,9 +2581,9 @@ impl LauncherApp {
             ui,
             vec2(tx, cover.max.y + 60.0),
             &stats,
-            11.0,
+            12.0,
             Weight::Regular,
-            Color::white(0.40),
+            Color::white(0.66),
         );
 
         let btn_y = r.max.y - 14.0 - 36.0;
@@ -2715,10 +2596,7 @@ impl LauncherApp {
             play_rect,
             "Play",
             Some(Icon::Play),
-            GREEN,
-            GREEN.lerp(Color::WHITE, 0.16),
-            Color::TRANSPARENT,
-            GREEN_INK,
+            Tone::Play,
         );
         let manage = capsule_button(
             ui,
@@ -2726,20 +2604,14 @@ impl LauncherApp {
             manage_rect,
             "Manage",
             Some(Icon::Sliders),
-            Color::white(0.06),
-            Color::white(0.13),
-            Color::white(0.13),
-            Color::white(0.88),
+            Tone::Quiet,
         );
         let folder = icon_square_button(
             ui,
             ("instance-folder", &instance.id),
             folder_rect,
             Icon::Folder,
-            Color::white(0.06),
-            Color::white(0.13),
-            Color::white(0.13),
-            Color::white(0.78),
+            Tone::Quiet,
         );
 
         if resp.hovered {
@@ -2765,7 +2637,7 @@ impl LauncherApp {
             .as_ref()
             .map(|c| c.instances.clone())
             .unwrap_or_default();
-        let accent = self.accent_color();
+        let accent = primary();
         region(ctx, "instances-page", area, |ui| {
             ScrollArea::new()
                 .id("instances-scroll")
@@ -2824,7 +2696,7 @@ impl LauncherApp {
                                     vec2(row.min.x + i as f32 * (card_w + gap), row.min.y),
                                     vec2(card_w, card_h),
                                 );
-                                self.instance_grid_card(ui, r, instance, accent);
+                                self.instance_grid_card(ui, r, instance);
                             }
                             ui.allocate(vec2(width, gap));
                         }
@@ -2860,19 +2732,11 @@ impl LauncherApp {
         ui.ctx.focusable(id);
         ui.ctx.access_label(id, format!("{} by {}", m.name, m.author));
         let hover = ui.ctx.animate_bool(id.with("hover"), resp.hovered, Tuning::SNAP);
-        paint_card(ui, r, 20.0, hover);
+        paint_card(ui, r, hover);
 
-        let palette = [
-            GREEN,
-            self.accent_color(),
-            Color::hex(0x64B5F6),
-            Color::hex(0xF6C860),
-            Color::hex(0xFB7185),
-        ];
-        let tint = palette[(hash_str(&m.slug) as usize) % palette.len()];
         let tile = Rect::from_min_size(vec2(r.min.x + 14.0, r.center().y - 27.0), vec2(54.0, 54.0));
         let letter: String = m.name.chars().take(1).collect();
-        paint_letter_tile(ui, tile, &letter.to_uppercase(), tint);
+        paint_letter_tile(ui, tile, &letter.to_uppercase(), tint_for(&m.slug));
 
         let right = r.max.x - 14.0;
         let install_rect = Rect::from_min_size(vec2(right - 94.0, r.min.y + 16.0), vec2(94.0, 34.0));
@@ -2897,7 +2761,7 @@ impl LauncherApp {
         let sub = ellipsize(
             ui,
             &format!("by {}{}", m.author, cats),
-            10.5,
+            12.0,
             Weight::Regular,
             text_w,
         );
@@ -2905,18 +2769,18 @@ impl LauncherApp {
             ui,
             vec2(tx, r.min.y + 36.0),
             &sub,
-            10.5,
+            12.0,
             Weight::Regular,
-            Color::white(0.46),
+            Color::white(0.66),
         );
-        let summary = ellipsize(ui, &m.summary, 11.5, Weight::Regular, text_w);
+        let summary = ellipsize(ui, &m.summary, 12.0, Weight::Regular, text_w);
         paint_text(
             ui,
             vec2(tx, r.min.y + 54.0),
             &summary,
-            11.5,
+            12.0,
             Weight::Regular,
-            Color::white(0.58),
+            Color::white(0.66),
         );
         let mut stats = format!(
             "{} downloads  ·  {} follows",
@@ -2929,14 +2793,14 @@ impl LauncherApp {
                 stats.push_str(&format!("  ·  updated {date}"));
             }
         }
-        let stats = ellipsize(ui, &stats, 10.0, Weight::Regular, text_w);
+        let stats = ellipsize(ui, &stats, 11.5, Weight::Regular, text_w);
         paint_text(
             ui,
             vec2(tx, r.min.y + 78.0),
             &stats,
-            10.0,
+            11.5,
             Weight::Regular,
-            Color::white(0.36),
+            Color::white(0.66),
         );
 
         let mut install_clicked = false;
@@ -2947,9 +2811,9 @@ impl LauncherApp {
                 Some(Icon::Check),
                 "Installed",
                 11.5,
-                GREEN.alpha(0.12),
-                GREEN.alpha(0.32),
-                GREEN,
+                secondary().alpha(0.12),
+                secondary().alpha(0.32),
+                secondary(),
             );
         } else {
             install_clicked = capsule_button(
@@ -2958,10 +2822,7 @@ impl LauncherApp {
                 install_rect,
                 "Install",
                 Some(Icon::Download),
-                GREEN,
-                GREEN.lerp(Color::WHITE, 0.16),
-                Color::TRANSPARENT,
-                GREEN_INK,
+                Tone::Play,
             );
         }
         let details = capsule_button(
@@ -2970,10 +2831,7 @@ impl LauncherApp {
             details_rect,
             "Details",
             None,
-            Color::white(0.05),
-            Color::white(0.12),
-            Color::white(0.10),
-            Color::white(0.80),
+            Tone::Quiet,
         );
 
         if resp.hovered {
@@ -3016,7 +2874,7 @@ impl LauncherApp {
             .filter_map(|m| m.project_id.clone())
             .collect();
         let loading = self.mods.loading;
-        let accent = self.accent_color();
+        let accent = primary();
 
         let search_hint = match content_type {
             "shader" => "Search shaders…",
@@ -3035,17 +2893,18 @@ impl LauncherApp {
                     let width = ui.available_width();
                     if let Some(target) = &active {
                         let row = ui.allocate(vec2(width, 40.0));
-                        let label = format!("Installing to   {}   ·   Minecraft {}   ·   {}",
-                            target.name, target.game_version, target.loader);
-                        let label = ellipsize(ui, &label, 14.0, Weight::Semibold, width - 36.0);
-                        ui.painter().icon(row.min + vec2(10.0, 10.0), 18.0, Icon::Layers, accent);
-                        paint_text(ui, row.min + vec2(28.0, 0.0), &label,
-                            14.0, Weight::Semibold, Color::white(0.85));
+                        let label = format!("Installing to {}   ·   Minecraft {}   ·   {}",
+                            target.name, target.game_version, loader_name(&target.loader));
+                        let label = ellipsize(ui, &label, 14.0, Weight::Semibold, width - 52.0);
+                        let text = ui.layout_text(&label, &TextStyle::new(14.0).weight(Weight::Semibold));
+                        paint_plate(ui, Rect::from_min_size(row.min, vec2(text.size.x + 50.0, 32.0)));
+                        ui.painter().icon(row.min + vec2(21.0, 16.0), 18.0, Icon::Layers, accent);
+                        ui.painter().text(row.min + vec2(38.0, 16.0 - text.size.y * 0.5), &text, Color::white(0.90));
                     }
 
                     // ---- Toolbar ------------------------------------------
                     let bar = ui.allocate(vec2(width, 156.0));
-                    paint_card(ui, bar, 24.0, 0.0);
+                    paint_card(ui, bar, 0.0);
                     let pad = 16.0;
                     let row1_y = bar.min.y + 14.0;
                     let source_w = 224.0;
@@ -3072,10 +2931,7 @@ impl LauncherApp {
                         btn_rect,
                         "Search",
                         Some(Icon::Search),
-                        accent.alpha(0.22),
-                        accent.alpha(0.36),
-                        accent.alpha(0.45),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         self.search_mods();
                     }
@@ -3109,10 +2965,10 @@ impl LauncherApp {
                             self.mods.browse_tab = tab;
                         }
                     });
-                    let sort_label = tracked("SORT");
+                    let sort_label = "Sort by";
                     let sort_label_layout = {
-                        let style = TextStyle::new(8.5).weight(Weight::Semibold);
-                        ui.layout_text(&sort_label, &style)
+                        let style = TextStyle::new(11.5).weight(Weight::Semibold);
+                        ui.layout_text(sort_label, &style)
                     };
                     let sort_x = tab_rect.max.x + 22.0;
                     paint_text(
@@ -3121,10 +2977,10 @@ impl LauncherApp {
                             sort_x,
                             row2_y + 18.0 - sort_label_layout.size.y * 0.5,
                         ),
-                        &sort_label,
-                        8.5,
+                        sort_label,
+                        11.5,
                         Weight::Semibold,
-                        Color::white(0.40),
+                        Color::white(0.66),
                     );
                     let combo_rect = Rect::from_min_size(
                         vec2(sort_x + sort_label_layout.size.x + 10.0, row2_y),
@@ -3206,7 +3062,7 @@ impl LauncherApp {
                         } else {
                             for (i, inst_mod) in installed.iter().enumerate() {
                                 let row = ui.allocate(vec2(width, 72.0));
-                                paint_card(ui, row, 18.0, 0.0);
+                                paint_card(ui, row, 0.0);
                                 let tile = Rect::from_min_size(
                                     vec2(row.min.x + 14.0, row.center().y - 20.0),
                                     vec2(40.0, 40.0),
@@ -3244,7 +3100,7 @@ impl LauncherApp {
                                 let meta = ellipsize(
                                     ui,
                                     &meta,
-                                    10.5,
+                                    12.0,
                                     Weight::Regular,
                                     (row.max.x - controls_w - tx - 12.0).max(60.0),
                                 );
@@ -3252,9 +3108,9 @@ impl LauncherApp {
                                     ui,
                                     vec2(tx, row.min.y + 38.0),
                                     &meta,
-                                    10.5,
+                                    12.0,
                                     Weight::Regular,
-                                    Color::white(0.45),
+                                    Color::white(0.66),
                                 );
 
                                 let toggle_rect = Rect::from_min_size(
@@ -3265,11 +3121,7 @@ impl LauncherApp {
                                     vec2(60.0, 32.0),
                                 );
                                 let mut enabled = self.mods.installed[i].enabled;
-                                let before = enabled;
-                                ui.in_rect(("installed-enabled", i), toggle_rect, |ui| {
-                                    ui.add(Toggle::new(&mut enabled));
-                                });
-                                if enabled != before {
+                                if toggle_at(ui, ("installed-enabled", i), toggle_rect, &mut enabled) {
                                     self.mods.installed[i].enabled = enabled;
                                     if let Some(active) = &active {
                                         self.call_async(
@@ -3294,10 +3146,7 @@ impl LauncherApp {
                                     ("installed-trash", i),
                                     trash_rect,
                                     Icon::Trash,
-                                    Color::white(0.04),
-                                    Color::hex(0xFB7185).alpha(0.20),
-                                    Color::white(0.09),
-                                    Color::white(0.62),
+                                    Tone::Danger,
                                 ) {
                                     self.mods.installed.retain(|m| m.id != inst_mod.id);
                                     if let Some(active) = &active {
@@ -3314,11 +3163,11 @@ impl LauncherApp {
                         }
                     } else if loading {
                         let r = ui.allocate(vec2(width, 150.0));
-                        paint_card(ui, r, 24.0, 0.0);
-                        let label = tracked("SEARCHING");
+                        paint_card(ui, r, 0.0);
+                        let label = "Searching";
                         let layout = {
-                            let style = TextStyle::new(9.5).weight(Weight::Semibold);
-                            ui.layout_text(&label, &style)
+                            let style = TextStyle::new(11.5).weight(Weight::Semibold);
+                            ui.layout_text(label, &style)
                         };
                         paint_text(
                             ui,
@@ -3326,10 +3175,10 @@ impl LauncherApp {
                                 r.center().x - 26.0 - layout.size.x,
                                 r.center().y - layout.size.y * 0.5,
                             ),
-                            &label,
-                            9.5,
+                            label,
+                            11.5,
                             Weight::Semibold,
-                            Color::white(0.55),
+                            Color::white(0.66),
                         );
                         let t = ui.ctx.time as f32;
                         for k in 0..3 {
@@ -3380,54 +3229,61 @@ impl LauncherApp {
                         }
                     }
 
-                    // Debounced search: fire when the query settled and differs.
-                    if self.mods.browse_tab == 0
-                        && self.mods.query != self.mods.last_searched
-                        && now - self.mods.search_at > 0.8
-                    {
-                        self.mods.search_at = now;
-                        self.search_mods();
+                    // Search once the typing stops.
+                    if self.mods.query != self.mods.typed {
+                        self.mods.typed = self.mods.query.clone();
+                        self.mods.search_at = now + 0.5;
                     }
-                    if self.mods.query != self.mods.last_searched {
-                        // Keystrokes keep resetting the debounce clock.
-                        self.mods.search_at = now;
+                    if self.mods.browse_tab == 0 && self.mods.query != self.mods.last_searched {
+                        if now >= self.mods.search_at {
+                            self.search_mods();
+                        } else {
+                            ui.ctx.request_repaint_after(Duration::from_secs_f64(self.mods.search_at - now));
+                        }
                     }
                     ui.allocate(vec2(width, 8.0));
                 });
         });
     }
 
-    fn settings_page(&mut self, ctx: &mut Context, area: Rect, now: f64) {
+    fn settings_page(&mut self, ctx: &mut Context, area: Rect) {
+        // The gallery of the Appearance tab shows them all.
+        ctx.prepare_patterns();
         let config = self.config.clone().unwrap_or_default();
         let java_label = self.java_label.clone();
         let cf_connected = self.cf_connected;
         let bootstrap = self.bootstrap.clone();
-        let accent = self.accent_color();
+        let accent = primary();
         let online = config.profile.mode == "online";
-        let tabs = Rect::from_min_size(area.min + vec2(0.0, 4.0), vec2(320.0, 44.0));
-        Panel::new("settings-nav", tabs).corner(RADIUS).material(Material::REGULAR)
+        let tabs = Rect::from_min_size(area.min + vec2(0.0, 4.0), vec2(476.0, 44.0));
+        Panel::new("settings-nav", tabs).corner(radius()).material(Material::REGULAR)
             .padding(0.0).show(ctx, |ui| {
-                let offset = ui.ctx.animate_bool(Id::new("game-tab"), self.game_settings, Tuning::SNAP);
+                let offset = ui.ctx.animate(Id::new("settings-tab"), self.settings_tab as f32, Tuning::SNAP);
                 let indicator = Rect::from_min_size(tabs.min + vec2(4.0 + 156.0 * offset, 4.0), vec2(156.0, 36.0));
-                ui.painter().fill(indicator, 9.0, accent.alpha(0.22));
-                for (i, (icon, label)) in [(Icon::Gear, "Launcher"), (Icon::Sliders, "Game & Java")].into_iter().enumerate() {
+                ui.painter().dither(indicator, inset(), accent.alpha(0.20), accent.alpha(0.60),
+                    vec2(0.0, 1.0), 0.45, 2.0, DotStyle::Bayer);
+                for (i, (icon, label)) in [(Icon::Gear, "Launcher"), (Icon::Palette, "Appearance"), (Icon::Sliders, "Game & Java")].into_iter().enumerate() {
                     let row = Rect::from_min_size(tabs.min + vec2(4.0 + 156.0 * i as f32, 4.0), vec2(156.0, 36.0));
                     let id = ui.make_id(("settings-category", i));
                     let resp = ui.interact(id, row, Sense::Click);
                     ui.ctx.focusable(id);
                     ui.ctx.access_label(id, label);
-                    let active = self.game_settings == (i == 1);
-                    let tint = if active { accent } else { Color::white(if resp.hovered {1.0} else {0.72}) };
+                    let active = self.settings_tab == i;
+                    let tint = if active { Color::WHITE } else { Color::white(if resp.hovered {1.0} else {0.72}) };
                     ui.painter().icon(row.min + vec2(23.0, 18.0), 17.0, icon, tint);
                     paint_text(ui, row.min + vec2(41.0, 8.5), label, 14.0, Weight::Semibold, tint);
                     if resp.hovered { ui.ctx.cursor = Cursor::Pointer; }
-                    if resp.clicked { self.game_settings = i == 1; ui.ctx.request_relayout(); }
+                    if resp.clicked { self.settings_tab = i; ui.ctx.request_relayout(); }
                 }
             });
         let area = Rect { min: area.min + vec2(0.0, 56.0), max: area.max };
+        if self.settings_tab == 1 {
+            return self.appearance_page(ctx, area);
+        }
+        let game = self.settings_tab == 2;
         region(ctx, "settings-page", area, |ui| {
             ScrollArea::new()
-                .id(if self.game_settings { "game-scroll" } else { "launcher-scroll" })
+                .id(if game { "game-scroll" } else { "launcher-scroll" })
                 .fade(16.0, 30.0)
                 .insets(10.0, 26.0)
                 .show(ui, |ui| {
@@ -3437,17 +3293,17 @@ impl LauncherApp {
                     let stacked = width < 940.0;
                     let left_w = if stacked { width } else { ((width-gap)*0.52).floor() };
                     let right_w = if stacked { width } else { width-gap-left_w };
-                    let height = if self.game_settings { 488.0 } else { 416.0 };
+                    let height = if game { 488.0 } else { 416.0 };
                     let base = ui.allocate(vec2(width, if stacked { height * 2.0 + gap } else { height }));
                     let left_x = base.min.x;
                     let right_x = base.max.x - right_w;
                     let top = base.min.y;
                     let right_top = if stacked { top + height + gap } else { top };
 
-                    if !self.game_settings {
+                    if !game {
                     let card = Rect::from_min_size(vec2(left_x, top), vec2(left_w, 214.0));
-                    paint_card(ui, card, 24.0, 0.0);
-                    paint_card_header(ui, card, "ACCOUNT", "Profile", accent);
+                    paint_card(ui, card, 0.0);
+                    paint_card_header(ui, card, Icon::User, "Profile");
                     let inner_left = card.min.x + 24.0;
                     let inner_right = card.max.x - 24.0;
 
@@ -3455,11 +3311,11 @@ impl LauncherApp {
                         vec2(inner_left, card.min.y + 74.0),
                         vec2(64.0, 64.0),
                     );
-                    paint_avatar(ui, avatar, self.avatar, RADIUS);
+                    paint_avatar(ui, avatar, self.avatar, radius());
                     paint_status_dot(
                         ui,
                         vec2(avatar.max.x - 4.0, avatar.max.y - 4.0),
-                        if online { GREEN } else { Color::white(0.38) },
+                        if online { secondary() } else { Color::white(0.38) },
                     );
                     let avatar_x = avatar.max.x + 16.0;
                     let save_rect = Rect::from_min_size(
@@ -3483,10 +3339,7 @@ impl LauncherApp {
                         save_rect,
                         "Save name",
                         Some(Icon::Check),
-                        accent.alpha(0.22),
-                        accent.alpha(0.36),
-                        accent.alpha(0.45),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         self.call_async(
                             "settingsSave",
@@ -3497,7 +3350,7 @@ impl LauncherApp {
                     }
                     paint_text(ui, vec2(avatar_x, card.min.y + 122.0),
                         if online { "Microsoft account" } else { "Offline profile" },
-                        13.0, Weight::Medium, if online { GREEN } else { Color::white(0.70) });
+                        13.0, Weight::Medium, if online { secondary() } else { Color::white(0.70) });
                     let sign_rect = Rect::from_min_size(
                         vec2(inner_left, card.min.y + 156.0),
                         vec2(if online { 136.0 } else { 210.0 }, 38.0),
@@ -3509,10 +3362,7 @@ impl LauncherApp {
                             sign_rect,
                             "Sign out",
                             Some(Icon::User),
-                            Color::white(0.06),
-                            Color::white(0.13),
-                            Color::white(0.13),
-                            Color::white(0.86),
+                            Tone::Quiet,
                         ) {
                             self.call_async("signout", "signOutMicrosoft", json!([]), 60);
                         }
@@ -3522,18 +3372,15 @@ impl LauncherApp {
                         sign_rect,
                         "Sign in with Microsoft",
                         Some(Icon::User),
-                        accent.alpha(0.24),
-                        accent.alpha(0.38),
-                        accent.alpha(0.48),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         self.call_async("authStart", "startMicrosoftSignIn", json!([]), 600);
                     }
 
                     } else {
                     let mem = Rect::from_min_size(vec2(left_x, top), vec2(left_w, 246.0));
-                    paint_card(ui, mem, 24.0, 0.0);
-                    paint_card_header(ui, mem, "PERFORMANCE", "Memory", accent);
+                    paint_card(ui, mem, 0.0);
+                    paint_card_header(ui, mem, Icon::Sliders, "Memory");
                     let inner_left = mem.min.x + 24.0;
                     let inner_right = mem.max.x - 24.0;
                     let col_gap_in = 20.0;
@@ -3547,7 +3394,7 @@ impl LauncherApp {
                         &mut self.set_min_mb,
                         512.0..=32768.0,
                         256.0,
-                        GREEN,
+                        secondary(),
                     );
                     ui.ctx.access_label(min_r.id, "Minimum memory");
                     self.set_min_held = min_r.held;
@@ -3558,7 +3405,7 @@ impl LauncherApp {
                         &mut self.set_max_mb,
                         512.0..=65536.0,
                         256.0,
-                        GREEN,
+                        secondary(),
                     );
                     ui.ctx.access_label(max_r.id, "Maximum memory");
                     self.set_max_held = max_r.held;
@@ -3581,16 +3428,16 @@ impl LauncherApp {
                     );
                     let min_mb_label = format!("{} MB", self.set_min_mb.round() as i64);
                     let min_mb_layout = {
-                        let style = TextStyle::new(10.0).weight(Weight::Regular);
+                        let style = TextStyle::new(11.5).weight(Weight::Regular);
                         ui.layout_text(&min_mb_label, &style)
                     };
                     paint_text(
                         ui,
                         vec2(min_x + sub_w - min_mb_layout.size.x, mem.min.y + 99.0),
                         &min_mb_label,
-                        10.0,
+                        11.5,
                         Weight::Regular,
-                        Color::white(0.40),
+                        Color::white(0.66),
                     );
                     paint_text(
                         ui,
@@ -3610,16 +3457,16 @@ impl LauncherApp {
                     );
                     let max_mb_label = format!("{} MB", self.set_max_mb.round() as i64);
                     let max_mb_layout = {
-                        let style = TextStyle::new(10.0).weight(Weight::Regular);
+                        let style = TextStyle::new(11.5).weight(Weight::Regular);
                         ui.layout_text(&max_mb_label, &style)
                     };
                     paint_text(
                         ui,
                         vec2(max_x + sub_w - max_mb_layout.size.x, mem.min.y + 99.0),
                         &max_mb_label,
-                        10.0,
+                        11.5,
                         Weight::Regular,
-                        Color::white(0.40),
+                        Color::white(0.66),
                     );
                     ui.painter().fill(
                         Rect::from_min_size(
@@ -3640,10 +3487,7 @@ impl LauncherApp {
                         reset_rect,
                         "Defaults · 1 GB / 4 GB",
                         None,
-                        Color::white(0.05),
-                        Color::white(0.12),
-                        Color::white(0.12),
-                        Color::white(0.82),
+                        Tone::Quiet,
                     ) {
                         self.set_min_mb = 1024.0;
                         self.set_max_mb = 4096.0;
@@ -3657,7 +3501,7 @@ impl LauncherApp {
                     let mem_note = ellipsize(
                         ui,
                         "Leave headroom for the rest of your desktop.",
-                        10.5,
+                        12.0,
                         Weight::Regular,
                         (reset_rect.min.x - 12.0 - inner_left).max(40.0),
                     );
@@ -3665,9 +3509,9 @@ impl LauncherApp {
                         ui,
                         vec2(inner_left, mem.min.y + 201.0),
                         &mem_note,
-                        10.5,
+                        12.0,
                         Weight::Regular,
-                        Color::white(0.44),
+                        Color::white(0.66),
                     );
                     if (min_r.changed() && !min_r.held) || (max_r.changed() && !max_r.held) {
                         let mut min_mb = self.set_min_mb as i64;
@@ -3688,8 +3532,8 @@ impl LauncherApp {
                     }
 
                     let java = Rect::from_min_size(vec2(left_x, top + 262.0), vec2(left_w, 226.0));
-                    paint_card(ui, java, 24.0, 0.0);
-                    paint_card_header(ui, java, "RUNTIME", "Java", accent);
+                    paint_card(ui, java, 0.0);
+                    paint_card_header(ui, java, Icon::Flash, "Java");
                     let inner_left = java.min.x + 24.0;
                     let inner_right = java.max.x - 24.0;
                     let inner_w = inner_right - inner_left;
@@ -3698,9 +3542,9 @@ impl LauncherApp {
                         ui,
                         vec2(inner_left + 6.0, java.min.y + 78.0),
                         if java_ok {
-                            GREEN
+                            secondary()
                         } else {
-                            Color::hex(0xF6C860)
+                            AMBER
                         },
                     );
                     let java_status = ellipsize(
@@ -3739,10 +3583,7 @@ impl LauncherApp {
                         detect_rect,
                         "Detect",
                         Some(Icon::Search),
-                        accent.alpha(0.20),
-                        accent.alpha(0.34),
-                        accent.alpha(0.42),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         let path = self.java_path_field.clone();
                         self.call_async(
@@ -3766,10 +3607,7 @@ impl LauncherApp {
                         j21_rect,
                         "Install Java 21",
                         Some(Icon::Download),
-                        Color::white(0.06),
-                        Color::white(0.13),
-                        Color::white(0.12),
-                        Color::white(0.86),
+                        Tone::Quiet,
                     ) {
                         self.call_async("installJava", "installJava", json!([21]), 900);
                     }
@@ -3779,17 +3617,14 @@ impl LauncherApp {
                         j17_rect,
                         "Install Java 17",
                         Some(Icon::Download),
-                        Color::white(0.06),
-                        Color::white(0.13),
-                        Color::white(0.12),
-                        Color::white(0.86),
+                        Tone::Quiet,
                     ) {
                         self.call_async("installJava", "installJava", json!([17]), 900);
                     }
                     let java_note = ellipsize(
                         ui,
                         "Managed runtimes install into the launcher's data folder.",
-                        10.5,
+                        12.0,
                         Weight::Regular,
                         inner_w,
                     );
@@ -3797,14 +3632,14 @@ impl LauncherApp {
                         ui,
                         vec2(inner_left, java.min.y + 198.0),
                         &java_note,
-                        10.5,
+                        12.0,
                         Weight::Regular,
-                        Color::white(0.44),
+                        Color::white(0.66),
                     );
 
                     let launch = Rect::from_min_size(vec2(right_x, right_top), vec2(right_w, 258.0));
-                    paint_card(ui, launch, 24.0, 0.0);
-                    paint_card_header(ui, launch, "STARTUP", "Launch options", accent);
+                    paint_card(ui, launch, 0.0);
+                    paint_card_header(ui, launch, Icon::Play, "Launch options");
                     let inner_left = launch.min.x + 24.0;
                     let inner_w = launch.width() - 48.0;
                     paint_text(
@@ -3847,10 +3682,7 @@ impl LauncherApp {
                         save_launch,
                         "Save launch options",
                         Some(Icon::Check),
-                        accent.alpha(0.22),
-                        accent.alpha(0.36),
-                        accent.alpha(0.45),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         self.call_async(
                             "settingsSave",
@@ -3864,10 +3696,10 @@ impl LauncherApp {
                     }
 
                     }
-                    if !self.game_settings {
-                    let general = Rect::from_min_size(vec2(right_x, right_top), vec2(right_w, 414.0));
-                    paint_card(ui, general, 24.0, 0.0);
-                    paint_card_header(ui, general, "PREFERENCES", "General", accent);
+                    if !game {
+                    let general = Rect::from_min_size(vec2(right_x, right_top), vec2(right_w, 330.0));
+                    paint_card(ui, general, 0.0);
+                    paint_card_header(ui, general, Icon::Gear, "General");
                     let inner_left = general.min.x + 24.0;
                     let inner_right = general.max.x - 24.0;
                     let inner_w = inner_right - inner_left;
@@ -3884,7 +3716,7 @@ impl LauncherApp {
                         "Show snapshots",
                         "Include experimental game versions.",
                         Icon::Camera,
-                        Color::hex(0xF6C860),
+                        AMBER,
                         &mut snapshots,
                     ) {
                         self.show_snapshots = snapshots;
@@ -3909,7 +3741,7 @@ impl LauncherApp {
                         "Close on launch",
                         "Quit the launcher when Minecraft starts.",
                         Icon::Window,
-                        Color::hex(0x64B5F6),
+                        primary(),
                         &mut close_on_play,
                     ) {
                         self.close_on_play = close_on_play;
@@ -3924,63 +3756,7 @@ impl LauncherApp {
 
                     paint_text(
                         ui,
-                        vec2(inner_left, general.min.y + 206.0),
-                        "Accent color",
-                        12.0,
-                        Weight::Semibold,
-                        Color::white(0.68),
-                    );
-                    let seg_rect = Rect::from_min_size(
-                        vec2(inner_left, general.min.y + 222.0),
-                        vec2(inner_w, 38.0),
-                    );
-                    for (accent_pick, name) in ACCENTS.iter().enumerate() {
-                        let swatch = Rect::from_min_size(seg_rect.min + vec2(46.0 * accent_pick as f32, 2.0), Vec2::splat(36.0));
-                        let color = accent_for(ACCENT_IDS[accent_pick]);
-                        let id = ui.make_id(("color", accent_pick));
-                        let response = ui.interact(id, swatch, Sense::Click);
-                        ui.ctx.focusable(id);
-                        ui.ctx.access_label(id, *name);
-                        ui.painter().fill(swatch, 10.0, color);
-                        if self.accent_idx == accent_pick {
-                            ui.painter().icon(swatch.center(), 19.0, Icon::Check, INK);
-                        }
-                        if response.hovered {
-                            ui.ctx.cursor = Cursor::Pointer;
-                            tooltip(ui.ctx, id, swatch, name);
-                        }
-                        if response.clicked {
-                            self.accent_idx = accent_pick;
-                            self.accent_changed_at = now;
-                            let id = ACCENT_IDS[accent_pick];
-                            self.call_async(
-                                "settings",
-                                "updateSettings",
-                                json!([{ "accent": id }]),
-                                60,
-                            );
-                        }
-                    }
-                    let accent_note = ellipsize(
-                        ui,
-                        "Tints buttons, highlights and selection states.",
-                        10.5,
-                        Weight::Regular,
-                        inner_w,
-                    );
-                    paint_text(
-                        ui,
-                        vec2(inner_left, general.min.y + 264.0),
-                        &accent_note,
-                        10.5,
-                        Weight::Regular,
-                        Color::white(0.44),
-                    );
-                    paint_hairline(ui, inner_left, inner_right, general.min.y + 286.0);
-
-                    paint_text(
-                        ui,
-                        vec2(inner_left, general.min.y + 296.0),
+                        vec2(inner_left, general.min.y + 208.0),
                         "Game folder",
                         12.0,
                         Weight::Semibold,
@@ -3989,21 +3765,21 @@ impl LauncherApp {
                     text_field_at(
                         ui,
                         "settings-game-root",
-                        Rect::from_min_size(vec2(inner_left, general.min.y + 312.0), vec2(inner_w, 38.0)),
+                        Rect::from_min_size(vec2(inner_left, general.min.y + 226.0), vec2(inner_w, 38.0)),
                         &mut self.game_root_field,
                         "Game folder",
                     );
                     let pick_rect = Rect::from_min_size(
-                        vec2(inner_left, general.min.y + 358.0),
+                        vec2(inner_left, general.min.y + 274.0),
                         vec2(104.0, 34.0),
                     );
                     let save_root_rect = Rect::from_min_size(
-                        vec2(pick_rect.max.x + 8.0, general.min.y + 358.0),
+                        vec2(pick_rect.max.x + 8.0, general.min.y + 274.0),
                         vec2(80.0, 34.0),
                     );
                     let logs_w = (inner_w - 104.0 - 80.0 - 16.0).clamp(92.0, 124.0);
                     let logs_rect = Rect::from_min_size(
-                        vec2(inner_right - logs_w, general.min.y + 358.0),
+                        vec2(inner_right - logs_w, general.min.y + 274.0),
                         vec2(logs_w, 34.0),
                     );
                     if capsule_button(
@@ -4012,10 +3788,7 @@ impl LauncherApp {
                         pick_rect,
                         "Pick folder…",
                         Some(Icon::Folder),
-                        Color::white(0.06),
-                        Color::white(0.13),
-                        Color::white(0.12),
-                        Color::white(0.86),
+                        Tone::Quiet,
                     ) {
                         self.call_async("pickDirectory", "pickDirectory", json!([]), 120);
                     }
@@ -4025,10 +3798,7 @@ impl LauncherApp {
                         save_root_rect,
                         "Save",
                         Some(Icon::Check),
-                        accent.alpha(0.20),
-                        accent.alpha(0.34),
-                        accent.alpha(0.42),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         self.call_async(
                             "settingsSave",
@@ -4043,10 +3813,7 @@ impl LauncherApp {
                         logs_rect,
                         "Open logs",
                         Some(Icon::Folder),
-                        Color::white(0.05),
-                        Color::white(0.12),
-                        Color::white(0.10),
-                        Color::white(0.78),
+                        Tone::Quiet,
                     ) {
                         let logs = self
                             .bootstrap
@@ -4060,21 +3827,21 @@ impl LauncherApp {
 
                     } else {
                     let cf = Rect::from_min_size(vec2(right_x, right_top + 274.0), vec2(right_w, 214.0));
-                    paint_card(ui, cf, 24.0, 0.0);
-                    paint_card_header(ui, cf, "INTEGRATIONS", "CurseForge", accent);
+                    paint_card(ui, cf, 0.0);
+                    paint_card_header(ui, cf, Icon::Grid, "CurseForge");
                     let inner_left = cf.min.x + 24.0;
                     let inner_w = cf.width() - 48.0;
                     let (dot_color, status, status_color, cf_note) = match cf_connected {
                         Some(true) => (
-                            GREEN,
+                            secondary(),
                             "Connected",
-                            GREEN,
+                            secondary(),
                             "CurseForge downloads are ready to use.",
                         ),
                         Some(false) => (
-                            Color::hex(0xF6C860),
+                            AMBER,
                             "Not connected",
-                            Color::hex(0xF6C860),
+                            AMBER,
                             "Add an API key to enable CurseForge downloads.",
                         ),
                         None => (
@@ -4093,14 +3860,14 @@ impl LauncherApp {
                         Weight::Semibold,
                         status_color,
                     );
-                    let cf_note = ellipsize(ui, cf_note, 10.5, Weight::Regular, (inner_w - 16.0).max(60.0));
+                    let cf_note = ellipsize(ui, cf_note, 12.0, Weight::Regular, (inner_w - 16.0).max(60.0));
                     paint_text(
                         ui,
                         vec2(inner_left + 16.0, cf.min.y + 90.0),
                         &cf_note,
-                        10.5,
+                        12.0,
                         Weight::Regular,
-                        Color::white(0.45),
+                        Color::white(0.66),
                     );
                     ui.in_rect(
                         "settings-cf-key",
@@ -4109,6 +3876,7 @@ impl LauncherApp {
                             ui.add(
                                 TextEdit::new(&mut self.cf_key_field)
                                     .hint("CurseForge API key")
+                                    .width(inner_w)
                                     .password(),
                             );
                         },
@@ -4127,10 +3895,7 @@ impl LauncherApp {
                         save_cf_rect,
                         "Save key",
                         Some(Icon::Check),
-                        accent.alpha(0.20),
-                        accent.alpha(0.34),
-                        accent.alpha(0.42),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         self.call_async(
                             "settingsSave",
@@ -4145,10 +3910,7 @@ impl LauncherApp {
                         test_cf_rect,
                         "Test key",
                         Some(Icon::Flash),
-                        Color::white(0.06),
-                        Color::white(0.13),
-                        Color::white(0.12),
-                        Color::white(0.86),
+                        Tone::Quiet,
                     ) {
                         self.call_async(
                             "curseforgeTest",
@@ -4159,63 +3921,63 @@ impl LauncherApp {
                     }
 
                     }
-                    if !self.game_settings {
+                    if !game {
                     if let Some(bootstrap) = &bootstrap {
                         let about = Rect::from_min_size(vec2(left_x, top + 230.0), vec2(left_w, 186.0));
-                        paint_card(ui, about, 24.0, 0.0);
+                        paint_card(ui, about, 0.0);
                         paint_card_header(
                             ui,
                             about,
-                            "ABOUT",
+                            Icon::Window,
                             &format!("ccrLauncher {}", bootstrap.app_version),
-                            accent,
                         );
                         let inner_left = about.min.x + 24.0;
                         let inner_w = about.width() - 48.0;
+                        let data_x = inner_left + 110.0;
                         paint_text(
                             ui,
-                            vec2(inner_left, about.min.y + 70.0),
+                            vec2(inner_left, about.min.y + 66.0),
                             "Platform",
                             12.0,
-                        Weight::Semibold,
+                            Weight::Semibold,
                             Color::white(0.68),
                         );
                         let platform =
-                            ellipsize(ui, &bootstrap.platform, 11.5, Weight::Medium, inner_w);
+                            ellipsize(ui, &bootstrap.platform, 12.5, Weight::Medium, 100.0);
                         paint_text(
                             ui,
-                            vec2(inner_left, about.min.y + 84.0),
+                            vec2(inner_left, about.min.y + 86.0),
                             &platform,
-                            11.5,
+                            12.5,
                             Weight::Medium,
                             Color::white(0.78),
                         );
                         paint_text(
                             ui,
-                            vec2(inner_left, about.min.y + 104.0),
+                            vec2(data_x, about.min.y + 66.0),
                             "Data folder",
                             12.0,
-                        Weight::Semibold,
+                            Weight::Semibold,
                             Color::white(0.68),
                         );
                         let data = ellipsize(
                             ui,
                             &bootstrap.paths.user_data,
-                            10.5,
-                            Weight::Regular,
-                            inner_w,
+                            12.5,
+                            Weight::Medium,
+                            inner_w - 110.0,
                         );
                         paint_text(
                             ui,
-                            vec2(inner_left, about.min.y + 118.0),
+                            vec2(data_x, about.min.y + 86.0),
                             &data,
-                            10.5,
-                            Weight::Regular,
-                            Color::white(0.52),
+                            12.5,
+                            Weight::Medium,
+                            Color::white(0.78),
                         );
                         let copy_rect = Rect::from_min_size(
-                            vec2(inner_left, about.min.y + 138.0),
-                            vec2(156.0, 30.0),
+                            vec2(inner_left, about.min.y + 124.0),
+                            vec2(166.0, 36.0),
                         );
                         if capsule_button(
                             ui,
@@ -4223,10 +3985,7 @@ impl LauncherApp {
                             copy_rect,
                             "Copy data path",
                             Some(Icon::Copy),
-                            Color::white(0.06),
-                            Color::white(0.13),
-                            Color::white(0.12),
-                            Color::white(0.84),
+                            Tone::Quiet,
                         ) {
                             ui.ctx.copy_text(bootstrap.paths.user_data.clone());
                         }
@@ -4247,50 +4006,27 @@ impl LauncherApp {
         let version_names: Vec<&str> = versions.iter().map(|s| s.as_str()).collect();
         modal(ctx, Id::new("create-instance"), &mut open, 620.0, |ui| {
             ui.spacing = 0.0;
-            let accent = ui.ctx.theme.accent;
             let w = ui.available_width();
             let gap = 14.0;
             let col_w = ((w - gap) * 0.5).max(140.0);
 
             // ---- Header -----------------------------------------------
             let head = ui.allocate(vec2(w, 84.0));
-            paint_tracked(
-                ui,
-                vec2(head.min.x, head.min.y + 2.0),
-                "NEW INSTANCE",
-                9.5,
-                Weight::Semibold,
-                accent,
-            );
-            paint_text(
-                ui,
-                vec2(head.min.x, head.min.y + 18.0),
-                "Create a world.",
-                26.0,
-                Weight::Bold,
-                Color::white(0.97),
-            );
+            paint_title(ui, head.min + vec2(0.0, 8.0), "New instance", 26.0, Color::WHITE);
             paint_text(
                 ui,
                 vec2(head.min.x + 1.0, head.min.y + 52.0),
                 "Pick a version, loader and memory budget.",
                 12.0,
                 Weight::Regular,
-                Color::white(0.50),
+                Color::white(0.66),
             );
             paint_hairline(ui, head.min.x, head.max.x, head.max.y - 1.0);
             ui.allocate(vec2(w, 16.0));
 
             // ---- Name --------------------------------------------------
             let name_block = ui.allocate(vec2(w, 60.0));
-            paint_tracked(
-                ui,
-                vec2(name_block.min.x, name_block.min.y),
-                "NAME",
-                9.0,
-                Weight::Semibold,
-                Color::white(0.42),
-            );
+            paint_label(ui, vec2(name_block.min.x, name_block.min.y), "Name");
             text_field_at(
                 ui,
                 "create-name",
@@ -4305,28 +4041,13 @@ impl LauncherApp {
 
             // ---- Version + loader version ------------------------------
             let ver_block = ui.allocate(vec2(w, 64.0));
-            let v_label = tracked("MINECRAFT VERSION");
-            paint_text(
-                ui,
-                vec2(ver_block.min.x, ver_block.min.y),
-                &v_label,
-                9.0,
-                Weight::Semibold,
-                Color::white(0.42),
-            );
+            paint_label(ui, ver_block.min, "Minecraft version");
             let v_rect = Rect::from_min_size(
                 vec2(ver_block.min.x, ver_block.min.y + 16.0),
                 vec2(col_w, 38.0),
             );
             if version_names.is_empty() {
-                paint_tracked(
-                    ui,
-                    vec2(v_rect.min.x + 2.0, v_rect.min.y + 12.0),
-                    "Loading versions…",
-                    10.0,
-                    Weight::Regular,
-                    Color::white(0.48),
-                );
+                paint_label(ui, vec2(v_rect.min.x + 2.0, v_rect.min.y + 12.0), "Loading versions…");
             } else {
                 ui.in_rect("create-version", v_rect, |ui| {
                     let _ = ComboBox::new(&mut self.create_version_idx, &version_names)
@@ -4335,33 +4056,18 @@ impl LauncherApp {
                 });
             }
             let lv_x = ver_block.min.x + col_w + gap;
-            let lv_label = tracked("LOADER VERSION");
-            paint_text(
-                ui,
-                vec2(lv_x, ver_block.min.y),
-                &lv_label,
-                9.0,
-                Weight::Semibold,
-                Color::white(0.42),
-            );
+            paint_label(ui, vec2(lv_x, ver_block.min.y), "Loader version");
             if self.create_loader_idx == 0 {
                 paint_text(
                     ui,
                     vec2(lv_x + 2.0, ver_block.min.y + 29.0),
                     "Not needed for Vanilla",
-                    11.5,
+                    12.0,
                     Weight::Regular,
-                    Color::white(0.40),
+                    Color::white(0.66),
                 );
             } else if self.create_loader_versions.is_empty() {
-                paint_tracked(
-                    ui,
-                    vec2(lv_x + 2.0, ver_block.min.y + 28.0),
-                    "Loading versions…",
-                    10.0,
-                    Weight::Regular,
-                    Color::white(0.48),
-                );
+                paint_label(ui, vec2(lv_x + 2.0, ver_block.min.y + 28.0), "Loading versions…");
             } else {
                 ui.in_rect(
                     "create-loader-version",
@@ -4385,14 +4091,7 @@ impl LauncherApp {
 
             // ---- Loader ------------------------------------------------
             let loader_block = ui.allocate(vec2(w, 62.0));
-            paint_tracked(
-                ui,
-                vec2(loader_block.min.x, loader_block.min.y),
-                "LOADER",
-                9.0,
-                Weight::Semibold,
-                Color::white(0.42),
-            );
+            paint_label(ui, vec2(loader_block.min.x, loader_block.min.y), "Loader");
             let seg_rect = Rect::from_min_size(
                 vec2(loader_block.min.x, loader_block.min.y + 16.0),
                 vec2(w, 38.0),
@@ -4419,7 +4118,7 @@ impl LauncherApp {
                 &mut self.create_min_mb,
                 512.0..=32768.0,
                 256.0,
-                GREEN,
+                secondary(),
             );
             ui.ctx.access_label(min_r.id, "Minimum memory");
             let max_r = slider_at(
@@ -4429,18 +4128,11 @@ impl LauncherApp {
                 &mut self.create_max_mb,
                 512.0..=65536.0,
                 256.0,
-                GREEN,
+                secondary(),
             );
             ui.ctx.access_label(max_r.id, "Maximum memory");
 
-            paint_tracked(
-                ui,
-                vec2(mem.min.x, mem.min.y),
-                "MINIMUM MEMORY",
-                9.0,
-                Weight::Semibold,
-                Color::white(0.42),
-            );
+            paint_label(ui, vec2(mem.min.x, mem.min.y), "Minimum memory");
             paint_text(
                 ui,
                 vec2(mem.min.x, mem.min.y + 16.0),
@@ -4451,7 +4143,7 @@ impl LauncherApp {
             );
             let min_mb = format!("{} MB", self.create_min_mb.round() as i64);
             let min_layout = {
-                let style = TextStyle::new(10.0).weight(Weight::Regular);
+                let style = TextStyle::new(11.5).weight(Weight::Regular);
                 ui.layout_text(&min_mb, &style)
             };
             paint_text(
@@ -4461,18 +4153,11 @@ impl LauncherApp {
                     mem.min.y + 28.0,
                 ),
                 &min_mb,
-                10.0,
+                11.5,
                 Weight::Regular,
-                Color::white(0.40),
+                Color::white(0.66),
             );
-            paint_tracked(
-                ui,
-                vec2(max_x, mem.min.y),
-                "MAXIMUM MEMORY",
-                9.0,
-                Weight::Semibold,
-                Color::white(0.42),
-            );
+            paint_label(ui, vec2(max_x, mem.min.y), "Maximum memory");
             paint_text(
                 ui,
                 vec2(max_x, mem.min.y + 16.0),
@@ -4483,7 +4168,7 @@ impl LauncherApp {
             );
             let max_mb = format!("{} MB", self.create_max_mb.round() as i64);
             let max_layout = {
-                let style = TextStyle::new(10.0).weight(Weight::Regular);
+                let style = TextStyle::new(11.5).weight(Weight::Regular);
                 ui.layout_text(&max_mb, &style)
             };
             paint_text(
@@ -4493,9 +4178,9 @@ impl LauncherApp {
                     mem.min.y + 28.0,
                 ),
                 &max_mb,
-                10.0,
+                11.5,
                 Weight::Regular,
-                Color::white(0.40),
+                Color::white(0.66),
             );
             ui.allocate(vec2(w, 6.0));
 
@@ -4518,10 +4203,7 @@ impl LauncherApp {
                 cancel_rect,
                 "Cancel",
                 None,
-                Color::white(0.06),
-                Color::white(0.13),
-                Color::white(0.13),
-                Color::white(0.86),
+                Tone::Quiet,
             ) {
                 cancelled = true;
             }
@@ -4531,10 +4213,7 @@ impl LauncherApp {
                 create_rect,
                 "Create instance",
                 Some(Icon::Plus),
-                GREEN,
-                GREEN.lerp(Color::WHITE, 0.16),
-                Color::TRANSPARENT,
-                GREEN_INK,
+                Tone::Play,
             ) {
                 let version = versions
                     .get(self.create_version_idx)
@@ -4603,18 +4282,10 @@ impl LauncherApp {
             let w = ui.available_width();
             let Some(instance) = instance.clone() else {
                 let head = ui.allocate(vec2(w, 92.0));
-                paint_tracked(
-                    ui,
-                    vec2(head.min.x, head.min.y + 2.0),
-                    "INSTANCE",
-                    9.5,
-                    Weight::Semibold,
-                    accent,
-                );
                 paint_text(
                     ui,
-                    vec2(head.min.x, head.min.y + 18.0),
-                    "Instance not found.",
+                    vec2(head.min.x, head.min.y + 14.0),
+                    "Instance not found",
                     24.0,
                     Weight::Bold,
                     Color::white(0.97),
@@ -4625,82 +4296,58 @@ impl LauncherApp {
                     "It may have been deleted or moved.",
                     12.0,
                     Weight::Regular,
-                    Color::white(0.50),
+                    Color::white(0.66),
                 );
                 return;
             };
 
             // ---- Hero --------------------------------------------------
             let hero = ui.allocate(vec2(w, 152.0));
-            paint_card(ui, hero, 26.0, 0.0);
+            paint_card(ui, hero, 0.0);
             let cover = hero.shrink(6.0);
             let image = self.cover_image(&instance.game_version);
             let aspect = self.cover_aspect(&instance.game_version);
-            paint_cover(ui, cover, image, aspect, 20.0);
-            cover_veil(ui, cover, 20.0, true);
+            paint_cover(ui, cover, image, aspect, inset(), 0.0);
+            cover_veil(ui, cover, inset());
 
-            let ver_label = tracked(&format!("MINECRAFT {}", instance.game_version));
-            let ver_w = badge_size(ui, None, &ver_label, 8.5).x;
+            let ver_label = format!("Minecraft {}", instance.game_version);
+            let ver_w = badge_size(ui, None, &ver_label, 11.5).x;
             paint_badge(
                 ui,
                 cover.min + vec2(14.0, 14.0),
                 None,
                 &ver_label,
-                8.5,
-                Color::black(0.45),
-                Color::white(0.15),
+                11.5,
+                ink().alpha(0.88),
+                primary().alpha(0.35),
                 Color::white(0.88),
             );
-            let loader_label = tracked(&instance.loader.to_uppercase());
-            let loader_rect = paint_badge(
+            let loader_label = loader_name(&instance.loader);
+            paint_badge(
                 ui,
                 vec2(cover.min.x + 14.0 + ver_w + 6.0, cover.min.y + 14.0),
                 None,
-                &loader_label,
-                8.5,
-                Color::black(0.45),
-                Color::white(0.15),
-                Color::white(0.88),
-            );
-            let mod_label = tracked(&format!("{} MODS", instance.mod_count.unwrap_or(0)));
-            paint_badge(
-                ui,
-                vec2(loader_rect.max.x + 6.0, cover.min.y + 14.0),
-                None,
-                &mod_label,
-                8.5,
-                Color::black(0.45),
-                Color::white(0.15),
+                loader_label,
+                11.5,
+                ink().alpha(0.88),
+                primary().alpha(0.35),
                 Color::white(0.88),
             );
             if instance.pinned.unwrap_or(false) {
-                let star_w = badge_size(ui, Some(Icon::Star), "", 8.5).x;
+                let star_w = badge_size(ui, Some(Icon::Star), "", 11.5).x;
                 paint_badge(
                     ui,
                     vec2(cover.max.x - 14.0 - star_w, cover.min.y + 14.0),
                     Some(Icon::Star),
                     "",
-                    8.5,
-                    Color::black(0.45),
-                    Color::white(0.15),
-                    Color::hex(0xF6C860),
+                    11.5,
+                    ink().alpha(0.88),
+                    primary().alpha(0.35),
+                    AMBER,
                 );
             }
-            let title = ellipsize(
-                ui,
-                &instance.name.to_uppercase(),
-                25.0,
-                Weight::Bold,
-                (cover.width() - 40.0).max(80.0),
-            );
-            paint_text(
-                ui,
-                vec2(cover.min.x + 20.0, cover.max.y - 46.0),
-                &title,
-                25.0,
-                Weight::Bold,
-                Color::white(0.98),
-            );
+            let title = ellipsize(ui, &instance.name, 26.0, Weight::Bold, (cover.width() - 40.0).max(80.0));
+            paint_title(ui, vec2(cover.min.x + 20.0, cover.max.y - 62.0), &title, 26.0, Color::WHITE);
             let meta = format!(
                 "{} mods  ·  {} played  ·  {}",
                 instance.mod_count.unwrap_or(0),
@@ -4710,7 +4357,7 @@ impl LauncherApp {
             let meta = ellipsize(
                 ui,
                 &meta,
-                10.5,
+                12.0,
                 Weight::Medium,
                 (cover.width() - 40.0).max(80.0),
             );
@@ -4718,7 +4365,7 @@ impl LauncherApp {
                 ui,
                 vec2(cover.min.x + 21.0, cover.max.y - 19.0),
                 &meta,
-                10.5,
+                12.0,
                 Weight::Medium,
                 Color::white(0.62),
             );
@@ -4745,15 +4392,15 @@ impl LauncherApp {
                     let busy = matches!(status.as_str(), "running" | "preparing" | "downloading");
                     if busy {
                         let bus = ui.allocate(vec2(w, 62.0));
-                        paint_card(ui, bus, 18.0, 0.0);
-                        let tint = if status == "running" { GREEN } else { accent };
+                        paint_card(ui, bus, 0.0);
+                        let tint = if status == "running" { secondary() } else { accent };
                         paint_status_dot(ui, vec2(bus.min.x + 24.0, bus.center().y), tint);
-                        let status_label = tracked(&status.to_uppercase());
+                        let status_label = status[..1].to_uppercase() + &status[1..];
                         paint_text(
                             ui,
                             vec2(bus.min.x + 38.0, bus.min.y + 12.0),
                             &status_label,
-                            9.0,
+                            11.5,
                             Weight::Semibold,
                             tint,
                         );
@@ -4765,7 +4412,7 @@ impl LauncherApp {
                         let msg = ellipsize(
                             ui,
                             &msg,
-                            11.5,
+                            12.0,
                             Weight::Regular,
                             (bus.max.x - 14.0 - stop_w - 8.0 - (bus.min.x + 38.0)).max(60.0),
                         );
@@ -4773,7 +4420,7 @@ impl LauncherApp {
                             ui,
                             vec2(bus.min.x + 38.0, bus.min.y + 28.0),
                             &msg,
-                            11.5,
+                            12.0,
                             Weight::Regular,
                             Color::white(0.72),
                         );
@@ -4787,10 +4434,7 @@ impl LauncherApp {
                             stop_rect,
                             "Stop game",
                             Some(Icon::Close),
-                            Color::hex(0xFB7185).alpha(0.18),
-                            Color::hex(0xFB7185).alpha(0.30),
-                            Color::hex(0xFB7185).alpha(0.38),
-                            Color::hex(0xFFD0D6),
+                            Tone::Danger,
                         ) {
                             self.call_async("stopLaunch", "stopInstance", json!([]), 30);
                         }
@@ -4816,10 +4460,7 @@ impl LauncherApp {
                         play_rect,
                         "Play",
                         Some(Icon::Play),
-                        GREEN,
-                        GREEN.lerp(Color::WHITE, 0.16),
-                        Color::TRANSPARENT,
-                        GREEN_INK,
+                        Tone::Play,
                     ) {
                         self.play_instance(&instance.id, &instance.name);
                     }
@@ -4829,10 +4470,7 @@ impl LauncherApp {
                         folder_rect,
                         "Open folder",
                         Some(Icon::Folder),
-                        Color::white(0.06),
-                        Color::white(0.13),
-                        Color::white(0.13),
-                        Color::white(0.86),
+                        Tone::Quiet,
                     ) {
                         self.call_async(
                             "openFolder",
@@ -4847,10 +4485,7 @@ impl LauncherApp {
                         mods_rect,
                         "Open mods folder",
                         Some(Icon::Layers),
-                        Color::white(0.06),
-                        Color::white(0.13),
-                        Color::white(0.13),
-                        Color::white(0.86),
+                        Tone::Quiet,
                     ) {
                         self.call_async(
                             "openFolder",
@@ -4864,7 +4499,7 @@ impl LauncherApp {
                         instance.memory_min_mb, instance.memory_max_mb
                     );
                     let mem_layout = {
-                        let style = TextStyle::new(10.0).weight(Weight::Regular);
+                        let style = TextStyle::new(11.5).weight(Weight::Regular);
                         ui.layout_text(&mem, &style)
                     };
                     if mem_layout.size.x < actions.width() - 520.0 {
@@ -4875,9 +4510,9 @@ impl LauncherApp {
                                 actions.min.y + 27.0,
                             ),
                             &mem,
-                            10.0,
+                            11.5,
                             Weight::Regular,
-                            Color::white(0.42),
+                            Color::white(0.66),
                         );
                     }
 
@@ -4894,17 +4529,14 @@ impl LauncherApp {
                         del_rect,
                         "Delete instance",
                         Some(Icon::Trash),
-                        Color::hex(0xFB7185).alpha(0.14),
-                        Color::hex(0xFB7185).alpha(0.26),
-                        Color::hex(0xFB7185).alpha(0.32),
-                        Color::hex(0xFFC7CE),
+                        Tone::Danger,
                     ) {
                         self.confirm_delete = true;
                     }
                     let note = ellipsize(
                         ui,
                         "Moves the instance folder to the recycle bin.",
-                        10.5,
+                        12.0,
                         Weight::Regular,
                         (del_rect.min.x - 12.0 - del_row.min.x).max(80.0),
                     );
@@ -4912,21 +4544,14 @@ impl LauncherApp {
                         ui,
                         vec2(del_row.min.x, del_row.min.y + 29.0),
                         &note,
-                        10.5,
+                        12.0,
                         Weight::Regular,
-                        Color::white(0.42),
+                        Color::white(0.66),
                     );
                 }
                 1 => {
                     let name_block = ui.allocate(vec2(w, 62.0));
-                    paint_tracked(
-                        ui,
-                        vec2(name_block.min.x, name_block.min.y),
-                        "NAME",
-                        9.0,
-                        Weight::Semibold,
-                        Color::white(0.42),
-                    );
+                    paint_label(ui, vec2(name_block.min.x, name_block.min.y), "Name");
                     text_field_at(
                         ui,
                         "detail-name",
@@ -4950,7 +4575,7 @@ impl LauncherApp {
                         &mut self.detail_min_mb,
                         512.0..=32768.0,
                         256.0,
-                        GREEN,
+                        secondary(),
                     );
                     ui.ctx.access_label(min_r.id, "Minimum memory");
                     let max_r = slider_at(
@@ -4960,17 +4585,10 @@ impl LauncherApp {
                         &mut self.detail_max_mb,
                         512.0..=65536.0,
                         256.0,
-                        GREEN,
+                        secondary(),
                     );
                     ui.ctx.access_label(max_r.id, "Maximum memory");
-                    paint_tracked(
-                        ui,
-                        vec2(mem.min.x, mem.min.y),
-                        "MINIMUM MEMORY",
-                        9.0,
-                        Weight::Semibold,
-                        Color::white(0.42),
-                    );
+                    paint_label(ui, vec2(mem.min.x, mem.min.y), "Minimum memory");
                     paint_text(
                         ui,
                         vec2(mem.min.x, mem.min.y + 16.0),
@@ -4981,25 +4599,18 @@ impl LauncherApp {
                     );
                     let min_mb = format!("{} MB", self.detail_min_mb.round() as i64);
                     let min_layout = {
-                        let style = TextStyle::new(10.0).weight(Weight::Regular);
+                        let style = TextStyle::new(11.5).weight(Weight::Regular);
                         ui.layout_text(&min_mb, &style)
                     };
                     paint_text(
                         ui,
                         vec2(mem.min.x + col_w - min_layout.size.x, mem.min.y + 28.0),
                         &min_mb,
-                        10.0,
+                        11.5,
                         Weight::Regular,
-                        Color::white(0.40),
+                        Color::white(0.66),
                     );
-                    paint_tracked(
-                        ui,
-                        vec2(max_x, mem.min.y),
-                        "MAXIMUM MEMORY",
-                        9.0,
-                        Weight::Semibold,
-                        Color::white(0.42),
-                    );
+                    paint_label(ui, vec2(max_x, mem.min.y), "Maximum memory");
                     paint_text(
                         ui,
                         vec2(max_x, mem.min.y + 16.0),
@@ -5010,16 +4621,16 @@ impl LauncherApp {
                     );
                     let max_mb = format!("{} MB", self.detail_max_mb.round() as i64);
                     let max_layout = {
-                        let style = TextStyle::new(10.0).weight(Weight::Regular);
+                        let style = TextStyle::new(11.5).weight(Weight::Regular);
                         ui.layout_text(&max_mb, &style)
                     };
                     paint_text(
                         ui,
                         vec2(max_x + col_w - max_layout.size.x, mem.min.y + 28.0),
                         &max_mb,
-                        10.0,
+                        11.5,
                         Weight::Regular,
-                        Color::white(0.40),
+                        Color::white(0.66),
                     );
                     ui.allocate(vec2(w, 6.0));
 
@@ -5036,10 +4647,7 @@ impl LauncherApp {
                         save_rect,
                         "Save settings",
                         Some(Icon::Check),
-                        accent.alpha(0.24),
-                        accent.alpha(0.38),
-                        accent.alpha(0.48),
-                        Color::WHITE,
+                        Tone::Accent,
                     ) {
                         self.call_async(
                             "settingsSave",
@@ -5057,7 +4665,7 @@ impl LauncherApp {
                     let note = ellipsize(
                         ui,
                         "Applies to this instance only.",
-                        10.5,
+                        12.0,
                         Weight::Regular,
                         (save_rect.min.x - 12.0 - footer.min.x).max(80.0),
                     );
@@ -5065,9 +4673,9 @@ impl LauncherApp {
                         ui,
                         vec2(footer.min.x, footer.min.y + 28.0),
                         &note,
-                        10.5,
+                        12.0,
                         Weight::Regular,
-                        Color::white(0.42),
+                        Color::white(0.66),
                     );
                 }
                 _ => {
@@ -5084,7 +4692,7 @@ impl LauncherApp {
                         let mut i = 0;
                         while i < self.detail_installed.len() {
                             let row = ui.allocate(vec2(w, 58.0));
-                            paint_card(ui, row, 16.0, 0.0);
+                            paint_card(ui, row, 0.0);
                             let tile = Rect::from_min_size(
                                 vec2(row.min.x + 12.0, row.center().y - 16.0),
                                 vec2(32.0, 32.0),
@@ -5097,7 +4705,7 @@ impl LauncherApp {
                             let right_space = 62.0 + 8.0 + 34.0 + 12.0;
                             let text_w = (row.max.x - right_space - tx).max(60.0);
                             let title = ellipsize(ui, &name, 13.5, Weight::Semibold, text_w);
-                            let sub = ellipsize(ui, &file, 10.5, Weight::Regular, text_w);
+                            let sub = ellipsize(ui, &file, 12.0, Weight::Regular, text_w);
                             paint_text(
                                 ui,
                                 vec2(tx, row.min.y + 12.0),
@@ -5110,9 +4718,9 @@ impl LauncherApp {
                                 ui,
                                 vec2(tx, row.min.y + 32.0),
                                 &sub,
-                                10.5,
+                                12.0,
                                 Weight::Regular,
-                                Color::white(0.45),
+                                Color::white(0.66),
                             );
                             let trash_rect = Rect::from_center_size(
                                 vec2(row.max.x - 12.0 - 17.0, row.center().y),
@@ -5138,10 +4746,7 @@ impl LauncherApp {
                                 ("detail-mod-trash", i),
                                 trash_rect,
                                 Icon::Trash,
-                                Color::white(0.05),
-                                Color::hex(0xFB7185).alpha(0.20),
-                                Color::white(0.10),
-                                Color::hex(0xFB7185).alpha(0.85),
+                                Tone::Danger,
                             ) {
                                 self.detail_installed.retain(|m| m.id != mod_id);
                                 self.call_async(
@@ -5200,37 +4805,29 @@ impl LauncherApp {
                         vec2(head.min.x, head.min.y + 4.0),
                         vec2(60.0, 60.0),
                     );
-                    let palette = [
-                        GREEN,
-                        accent,
-                        Color::hex(0x64B5F6),
-                        Color::hex(0xF6C860),
-                        Color::hex(0xFB7185),
-                    ];
-                    let tint = palette[(hash_str(&result.slug) as usize) % palette.len()];
                     let letter: String = result
                         .name
                         .chars()
                         .next()
                         .map(|c| c.to_uppercase().collect())
                         .unwrap_or_else(|| "M".to_string());
-                    paint_letter_tile(ui, tile, &letter, tint);
+                    paint_letter_tile(ui, tile, &letter, tint_for(&result.slug));
                     let tx = tile.max.x + 16.0;
                     let text_w = (w - (tx - head.min.x)).max(100.0);
                     let kind = self
                         .content_type_for_page()
                         .unwrap_or("mod")
-                        .replace("resourcepack", "RESOURCE PACK")
-                        .replace("datapack", "DATA PACK")
-                        .to_uppercase();
-                    let kicker = tracked(&format!("{}  ·  {}", result.source.to_uppercase(), kind));
+                        .replace("resourcepack", "resource pack")
+                        .replace("datapack", "data pack");
+                    let source = if result.source == "curseforge" { "CurseForge" } else { "Modrinth" };
+                    let kicker = format!("{source} {kind}");
                     paint_text(
                         ui,
                         vec2(tx, head.min.y + 2.0),
                         &kicker,
-                        9.0,
+                        11.5,
                         Weight::Semibold,
-                        Color::white(0.44),
+                        Color::white(0.66),
                     );
                     let title = ellipsize(ui, &result.name, 22.0, Weight::Bold, text_w);
                     paint_text(
@@ -5254,7 +4851,7 @@ impl LauncherApp {
                         &byline,
                         12.0,
                         Weight::Regular,
-                        Color::white(0.56),
+                        Color::white(0.66),
                     );
                     let mut stats_line = format!(
                         "{} downloads  ·  {} follows",
@@ -5264,14 +4861,14 @@ impl LauncherApp {
                     if !result.categories.is_empty() {
                         stats_line.push_str(&format!("  ·  {}", result.categories.join(", ")));
                     }
-                    let stats_line = ellipsize(ui, &stats_line, 10.5, Weight::Regular, text_w);
+                    let stats_line = ellipsize(ui, &stats_line, 12.0, Weight::Regular, text_w);
                     paint_text(
                         ui,
                         vec2(tx, head.min.y + 64.0),
                         &stats_line,
-                        10.5,
+                        12.0,
                         Weight::Regular,
-                        Color::white(0.42),
+                        Color::white(0.66),
                     );
                     paint_hairline(ui, head.min.x, head.max.x, head.max.y - 1.0);
 
@@ -5309,7 +4906,8 @@ impl LauncherApp {
                         project.versions.len(),
                         if project.versions.len() == 1 { "" } else { "s" }
                     );
-                    let _ = section_header(ui, sec, "Versions", Some(&count_label), None);
+                    paint_text(ui, sec.min + vec2(0.0, 5.0), "Versions", 20.0, Weight::Semibold, Color::white(0.95));
+                    paint_text(ui, sec.min + vec2(98.0, 12.0), &count_label, 12.5, Weight::Medium, Color::white(0.72));
                     ui.allocate(vec2(w, 4.0));
                     if project.versions.is_empty() {
                         let empty = ui.allocate(vec2(w, 124.0));
@@ -5326,7 +4924,7 @@ impl LauncherApp {
                         for (i, version) in project.versions.iter().take(8).enumerate() {
                             let version = version.clone();
                             let row = ui.allocate(vec2(w, 64.0));
-                            paint_card(ui, row, 16.0, 0.0);
+                            paint_card(ui, row, 0.0);
                             let icon_rect = Rect::from_min_size(
                                 vec2(row.min.x + 12.0, row.center().y - 17.0),
                                 vec2(34.0, 34.0),
@@ -5352,7 +4950,7 @@ impl LauncherApp {
                                 format_size(version.size),
                                 version.release_type
                             );
-                            let meta = ellipsize(ui, &meta, 10.5, Weight::Regular, text_w);
+                            let meta = ellipsize(ui, &meta, 12.0, Weight::Regular, text_w);
                             paint_text(
                                 ui,
                                 vec2(tx, row.min.y + 13.0),
@@ -5365,9 +4963,9 @@ impl LauncherApp {
                                 ui,
                                 vec2(tx, row.min.y + 33.0),
                                 &meta,
-                                10.5,
+                                12.0,
                                 Weight::Regular,
-                                Color::white(0.45),
+                                Color::white(0.66),
                             );
                             if capsule_button(
                                 ui,
@@ -5375,10 +4973,7 @@ impl LauncherApp {
                                 install_rect,
                                 "Install",
                                 Some(Icon::Download),
-                                GREEN,
-                                GREEN.lerp(Color::WHITE, 0.16),
-                                Color::TRANSPARENT,
-                                GREEN_INK,
+                                Tone::Play,
                             ) {
                                 if let (Some(active), Some(content_type)) =
                                     (&active, self.content_type_for_page())
@@ -5438,30 +5033,23 @@ impl LauncherApp {
 
                 if !visible.is_empty() {
                     let head = ui.allocate(vec2(w, 26.0));
-                    paint_tracked(
-                        ui,
-                        vec2(head.min.x, head.min.y + 4.0),
-                        "TASK QUEUE",
-                        8.5,
-                        Weight::Semibold,
-                        Color::white(0.42),
-                    );
+                    paint_label(ui, vec2(head.min.x, head.min.y + 4.0), "Task queue");
                     let count = format!(
                         "{} item{}",
                         visible.len(),
                         if visible.len() == 1 { "" } else { "s" }
                     );
                     let count_layout = {
-                        let style = TextStyle::new(10.0).weight(Weight::Regular);
+                        let style = TextStyle::new(11.5).weight(Weight::Regular);
                         ui.layout_text(&count, &style)
                     };
                     paint_text(
                         ui,
                         vec2(head.max.x - count_layout.size.x, head.min.y + 2.0),
                         &count,
-                        10.0,
+                        11.5,
                         Weight::Regular,
-                        Color::white(0.40),
+                        Color::white(0.66),
                     );
                     ui.allocate(vec2(w, 4.0));
 
@@ -5469,18 +5057,18 @@ impl LauncherApp {
                         let active = task.status == "active";
                         let card_h = if active { 86.0 } else { 64.0 };
                         let row = ui.allocate(vec2(w, card_h));
-                        paint_card(ui, row, 18.0, 0.0);
+                        paint_card(ui, row, 0.0);
                         let (status_color, status_text) = match task.status.as_str() {
                             "active" => (
                                 accent,
                                 if task.indeterminate.unwrap_or(true) {
-                                    task.status.to_uppercase()
+                                    "working".to_string()
                                 } else {
                                     format!("{:.0}%", task.progress)
                                 },
                             ),
-                            "done" | "completed" | "complete" => (GREEN, "done".to_string()),
-                            "error" | "failed" => (Color::hex(0xFB7185), "failed".to_string()),
+                            "done" | "completed" | "complete" => (secondary(), "done".to_string()),
+                            "error" | "failed" => (RED, "failed".to_string()),
                             other => (Color::white(0.55), other.to_string()),
                         };
                         let kind = task.kind.to_lowercase();
@@ -5502,9 +5090,9 @@ impl LauncherApp {
                             vec2(row.max.x - 12.0 - 13.0, row.min.y + 27.0),
                             vec2(26.0, 26.0),
                         );
-                        let status_label = tracked(&status_text.to_uppercase());
+                        let status_label = status_text;
                         let status_w = {
-                            let style = TextStyle::new(8.5).weight(Weight::Semibold);
+                            let style = TextStyle::new(11.5).weight(Weight::Semibold);
                             ui.layout_text(&status_label, &style).size.x
                         };
                         let status_right = if dismissable {
@@ -5527,7 +5115,7 @@ impl LauncherApp {
                             ui,
                             vec2(status_right - status_w, row.min.y + 15.0),
                             &status_label,
-                            8.5,
+                            11.5,
                             Weight::Semibold,
                             status_color,
                         );
@@ -5535,7 +5123,7 @@ impl LauncherApp {
                             let detail = ellipsize(
                                 ui,
                                 detail,
-                                10.5,
+                                12.0,
                                 Weight::Regular,
                                 (row.max.x - 12.0 - tx).max(60.0),
                             );
@@ -5543,9 +5131,9 @@ impl LauncherApp {
                                 ui,
                                 vec2(tx, row.min.y + 30.0),
                                 &detail,
-                                10.5,
+                                12.0,
                                 Weight::Regular,
-                                Color::white(0.48),
+                                Color::white(0.66),
                             );
                         }
                         if active {
@@ -5581,10 +5169,7 @@ impl LauncherApp {
                                 ("activity-dismiss", &task.id),
                                 dismiss_rect,
                                 Icon::Close,
-                                Color::TRANSPARENT,
-                                Color::white(0.10),
-                                Color::TRANSPARENT,
-                                Color::white(0.52),
+                                Tone::Quiet,
                             )
                         {
                             dismissed = Some(task.id.clone());
@@ -5598,37 +5183,30 @@ impl LauncherApp {
                         ui.allocate(vec2(w, 4.0));
                     }
                     let head = ui.allocate(vec2(w, 28.0));
-                    paint_tracked(
-                        ui,
-                        vec2(head.min.x, head.min.y + 5.0),
-                        "GAME LOG",
-                        8.5,
-                        Weight::Semibold,
-                        Color::white(0.42),
-                    );
+                    paint_label(ui, vec2(head.min.x, head.min.y + 5.0), "Game log");
                     let shown: Vec<&LogLine> = logs.iter().rev().take(14).rev().collect();
                     let count = format!("latest {}", shown.len());
                     let count_layout = {
-                        let style = TextStyle::new(10.0).weight(Weight::Regular);
+                        let style = TextStyle::new(11.5).weight(Weight::Regular);
                         ui.layout_text(&count, &style)
                     };
                     paint_text(
                         ui,
                         vec2(head.max.x - count_layout.size.x, head.min.y + 3.0),
                         &count,
-                        10.0,
+                        11.5,
                         Weight::Regular,
-                        Color::white(0.40),
+                        Color::white(0.66),
                     );
                     let line_h = 16.0;
                     let card_h = 18.0 + shown.len() as f32 * line_h;
                     let card = ui.allocate(vec2(w, card_h));
-                    paint_card(ui, card, 18.0, 0.0);
+                    paint_card(ui, card, 0.0);
                     let text_w = (card.width() - 24.0).max(60.0);
                     for (i, line) in shown.iter().enumerate() {
-                        let text = ellipsize(ui, &line.text, 9.5, Weight::Regular, text_w);
+                        let text = ellipsize(ui, &line.text, 11.5, Weight::Regular, text_w);
                         let color = if line.stream.to_lowercase().contains("err") {
-                            Color::hex(0xFB7185).alpha(0.85)
+                            RED.alpha(0.85)
                         } else {
                             Color::white(0.58)
                         };
@@ -5636,7 +5214,7 @@ impl LauncherApp {
                             ui,
                             vec2(card.min.x + 12.0, card.min.y + 9.0 + i as f32 * line_h),
                             &text,
-                            9.5,
+                            11.5,
                             Weight::Regular,
                             color,
                         );
@@ -5684,15 +5262,36 @@ fn capture(dir: &str, demo: bool) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         println!("saved {}", path.display());
         if page == 6 {
-            app.game_settings = true;
-            host.settle(&mut app, 1.2);
-            let path = PathBuf::from(dir).join("05-game-settings.png");
-            image::save_buffer(path, &host.pixels(), width, height, image::ColorType::Rgba8)
-                .map_err(|e| e.to_string())?;
-            app.game_settings = false;
+            use rust_glass::input::Event;
+            for (tab, scroll, name) in [(1, 0.0, "05-appearance.png"), (1, -4000.0, "05-appearance-end.png"), (2, 0.0, "05-game-settings.png")] {
+                app.settings_tab = tab;
+                host.step(&mut app, 0.016, &[Event::PointerMoved(vec2(400.0, 400.0)), Event::Scroll(vec2(0.0, scroll))]);
+                host.settle(&mut app, 1.2);
+                image::save_buffer(PathBuf::from(dir).join(name), &host.pixels(), width, height, image::ColorType::Rgba8)
+                    .map_err(|e| e.to_string())?;
+            }
+            app.settings_tab = 0;
         }
     }
     if demo && !compact && !app.collapsed {
+        // A few looks far from the default.
+        let looks = [
+            Appearance { colors: PRESETS[5].1, background: 7, dots: 1, dot_size: 6.0, surface: 1, artwork: 1, radius: 14.0, ..Default::default() },
+            Appearance { colors: PRESETS[7].1, background: 20, dots: 3, dot_size: 5.0, surface: 2, artwork: 1, radius: 0.0, ..Default::default() },
+            Appearance { colors: PRESETS[2].1, background: 16, dots: 2, dot_size: 4.0, surface: GLASS, artwork: 2, dotted_titles: false, ..Default::default() },
+        ];
+        for (i, look) in looks.into_iter().enumerate() {
+            app.look = look;
+            app.page = 0;
+            host.settle(&mut app, 1.2);
+            image::save_buffer(PathBuf::from(dir).join(format!("11-look-{}.png", i + 1)), &host.pixels(),
+                width, height, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
+        }
+        app.look = Appearance::default();
+        let mut sheet = Headless::new(2000, 1250, 1.0)?;
+        sheet.settle(&mut BackgroundSheet, 6.0);
+        image::save_buffer(PathBuf::from(dir).join("10-backgrounds.png"), &sheet.pixels(),
+            2000, 1250, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
         use rust_glass::input::{Event, Key, Modifiers};
         app.page = 0;
         host.settle(&mut app, 1.2);
@@ -5709,6 +5308,9 @@ fn capture(dir: &str, demo: bool) -> Result<(), String> {
         app.page = 0;
         host.settle(&mut app, 1.2);
         host.step(&mut app, 0.016, &[Event::PointerMoved(vec2(360.0, 560.0))]);
+        host.settle(&mut app, 0.6);
+        image::save_buffer(PathBuf::from(dir).join("08-hover.png"), &host.pixels(),
+            width, height, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
         host.step(&mut app, 0.016, &[Event::SecondaryDown]);
         host.settle(&mut app, 1.2);
         let path = PathBuf::from(dir).join("08-instance-menu.png");
@@ -5876,7 +5478,7 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     settle(&mut app, &mut host, 4);
     save(&host, "12-activity.png")?;
 
-    // First-run onboarding over the wallpaper.
+    // First-run onboarding over the background.
     app.activity_open = false;
     if let Some(config) = app.config.as_mut() {
         config.onboarded = false;
@@ -5893,6 +5495,67 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     app.client_error = "No bridge.json found. Start the launcher through Electron or run-rust.bat.".into();
     settle(&mut app, &mut host, 4);
     save(&host, "14-connecting.png")?;
+    Ok(())
+}
+
+/// Every background at once, five in a row.
+struct BackgroundSheet;
+
+impl App for BackgroundSheet {
+    fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        Appearance::default().apply(&mut ctx.theme, false);
+        ctx.clear_color = Color::WHITE;
+        let size = vec2(ctx.screen.width() / 5.0, ctx.screen.height() / 5.0);
+        let mut p = ctx.background();
+        for i in 0..BACKGROUNDS.len() {
+            let r = Rect::from_min_size(vec2((i % 5) as f32 * size.x, (i / 5) as f32 * size.y), size).shrink(3.0);
+            p.fill(r, 0.0, ink());
+            p.pattern(r, 0.0, i as u32, 2.0, DotStyle::Bayer, 1.0);
+        }
+    }
+}
+
+/// Prints what a whole frame costs on each page, with the GPU time where the adapter can report it.
+fn bench() -> Result<(), String> {
+    use rust_glass::headless::Headless;
+    const FRAMES: usize = 120;
+    let mut app = LauncherApp::new(true);
+    app.capturing = true;
+    let mut host = Headless::new(1440, 900, 1.0)?;
+    let start = std::time::Instant::now();
+    app.setup(&mut host.ctx);
+    println!("{}   setup {:.0} ms", host.describe(), start.elapsed().as_secs_f32() * 1000.0);
+    for (name, page) in [("home", 0), ("instances", 1), ("mods", 2), ("settings", 6), ("appearance", 6)] {
+        app.page = page;
+        app.settings_tab = (name == "appearance") as usize;
+        for _ in 0..3 {
+            host.settle(&mut app, 0.4);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        host.set_full_redraw(true);
+        let (mut ui, mut encode, mut gpu) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..FRAMES {
+            host.step(&mut app, 1.0 / 60.0, &[]);
+            ui.push(host.info.last.ui_ms);
+            encode.push(host.info.last.encode_ms);
+            gpu.extend(host.info.last.gpu_ms);
+        }
+        host.set_full_redraw(false);
+        let passes = host.info.gpu.passes;
+        // Between frames of the app only the background moves.
+        let (mut tick, mut tick_gpu) = (Vec::new(), Vec::new());
+        for _ in 0..FRAMES {
+            host.tick(1.0 / 30.0);
+            tick.push(host.info.last.ui_ms + host.info.last.encode_ms);
+            tick_gpu.extend(host.info.last.gpu_ms);
+        }
+        let median = |v: &mut Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(f32::NAN)
+        };
+        println!("{name:<10} ui {:.2} ms   encode {:.2} ms   gpu {:.2} ms   {passes} passes   background cpu {:.2} ms   gpu {:.2} ms",
+            median(&mut ui), median(&mut encode), median(&mut gpu), median(&mut tick), median(&mut tick_gpu));
+    }
     Ok(())
 }
 
@@ -5926,6 +5589,13 @@ fn main() {
             .map(|s| s.as_str())
             .unwrap_or("captures-overlays");
         if let Err(e) = capture_overlays(dir, demo) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--bench") {
+        if let Err(e) = bench() {
             eprintln!("{e}");
             std::process::exit(1);
         }

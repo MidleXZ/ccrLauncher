@@ -163,7 +163,7 @@ impl<'a> MenuButton<'a> {
         let gel = PressEffect::update(ui.ctx, &r, 1.0);
         let fade = 1.0 - popup_presence(t);
         let mut s = ui.surface;
-        if ui.surface.is_glass() {
+        if ui.surface.is_glass() && ui.ctx.theme.flat.is_none() {
             let c = s.fill_color();
             ui.painter().fill(gel.rect, Corner::Capsule, c.fade(fade * (1.0 + 0.5 * gel.hover)));
         } else {

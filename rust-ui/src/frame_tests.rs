@@ -63,8 +63,8 @@ fn native_controls_and_sidebar() {
     assert!(!app.collapsed, "expand sidebar");
     click(&mut host, &mut app, vec2(80.0, 430.0));
     assert_eq!(app.page, 6);
-    click(&mut host, &mut app, vec2(450.0, 116.0));
-    assert!(app.game_settings);
+    click(&mut host, &mut app, vec2(605.0, 116.0));
+    assert_eq!(app.settings_tab, 2);
     for (x, command) in [
         (996.0, SC_MAXIMIZE),
         (996.0, SC_RESTORE),

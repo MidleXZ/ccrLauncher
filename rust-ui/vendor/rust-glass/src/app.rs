@@ -236,6 +236,8 @@ struct Host<A: App> {
     ctx: Context,
     options: Options,
     live: Option<Live>,
+    /// Loads the graphics drivers while the fonts load and the window opens.
+    instance: Option<std::thread::JoinHandle<wgpu::Instance>>,
     proxy: EventLoopProxy<HostEvent>,
     events: Vec<Event>,
     start: Instant,
@@ -247,6 +249,10 @@ struct Host<A: App> {
     error: Option<String>,
     /// When the app asked for a frame with `request_repaint_after`.
     wake_at: Option<Instant>,
+    /// The next frame only moves the animated patterns.
+    tick: bool,
+    /// Nothing of the window can be seen.
+    occluded: bool,
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
@@ -259,12 +265,14 @@ struct Host<A: App> {
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
+    let instance = Some(std::thread::spawn(Gpu::instance));
     let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
     let mut host = Host {
         app,
         ctx: Context::new(),
         options,
         live: None,
+        instance,
         proxy: el.create_proxy(),
         events: Vec::new(),
         start,
@@ -275,6 +283,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         was_animating: false,
         error: None,
         wake_at: None,
+        tick: false,
+        occluded: false,
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
@@ -313,7 +323,7 @@ impl<A: App> Host<A> {
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
         fit_on_screen(&window);
-        let instance = Gpu::instance();
+        let instance = self.instance.take().and_then(|t| t.join().ok()).unwrap_or_else(Gpu::instance);
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
         let caps = surface.get_capabilities(&gpu.adapter);
@@ -337,13 +347,17 @@ impl<A: App> Host<A> {
         Ok(Live { window, gpu, surface, config, renderer, cursor: Cursor::Default, access, ime: None })
     }
 
-    fn frame(&mut self) {
+    /// Draws a frame. With `tick` it only moves the animated patterns of the
+    /// last frame, and no UI code runs.
+    fn frame(&mut self, tick: bool) {
         let Some(live) = &mut self.live else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
         if width == 0 || height == 0 {
             return;
         }
-        if (width, height) != (live.config.width, live.config.height) {
+        let resized = (width, height) != (live.config.width, live.config.height);
+        let tick = tick && !resized && self.events.is_empty();
+        if resized {
             live.config.width = width;
             live.config.height = height;
             live.surface.configure(&live.gpu.device, &live.config);
@@ -359,18 +373,22 @@ impl<A: App> Host<A> {
             };
         }
         self.last = now;
-        self.wake_at = None;
 
         let stats = live.renderer.poll_stats();
         self.ctx.apply_stats(stats);
-        let ppp = live.window.scale_factor() as f32;
-        let size = vec2(width as f32, height as f32) / ppp;
-        let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
-        run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
-        if self.ctx.accessibility() {
-            let (ctx, title) = (&self.ctx, &self.options.title);
-            live.access.update_if_active(|| ctx.access_update(title));
+        if tick {
+            self.ctx.tick_patterns(time);
+        } else {
+            self.wake_at = None;
+            let ppp = live.window.scale_factor() as f32;
+            let size = vec2(width as f32, height as f32) / ppp;
+            let events = std::mem::take(&mut self.events);
+            run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
+            if self.ctx.accessibility() {
+                let (ctx, title) = (&self.ctx, &self.options.title);
+                live.access.update_if_active(|| ctx.access_update(title));
+            }
         }
         if live.ime != self.ctx.ime_area {
             match self.ctx.ime_area {
@@ -458,6 +476,9 @@ impl<A: App> Host<A> {
                 Cursor::ResizeHorizontal => CursorIcon::EwResize,
                 Cursor::NotAllowed => CursorIcon::NotAllowed,
             });
+        }
+        if tick {
+            return;
         }
         self.was_animating = self.ctx.wants_repaint();
         self.redraw |= self.was_animating;
@@ -574,7 +595,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.app.window_created(&l.window);
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
-                self.frame();
+                self.frame(false);
                 if let Some(l) = &self.live
                     && self.options.visible
                 {
@@ -612,8 +633,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 }
             }
             WindowEvent::RedrawRequested => {
+                // Asked for by the system, or by us for the UI or a pattern.
+                let tick = std::mem::take(&mut self.tick) && !self.redraw;
                 self.redraw = false;
-                self.frame();
+                self.frame(tick);
                 dirty = false;
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -688,7 +711,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Focused(f) => self.events.push(Event::Focus(f)),
             WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {}
-            WindowEvent::Occluded(false) | WindowEvent::ThemeChanged(_) => {}
+            WindowEvent::Occluded(o) => {
+                self.occluded = o;
+                dirty = !o;
+            }
+            WindowEvent::ThemeChanged(_) => {}
             _ => dirty = false,
         }
         self.redraw |= dirty;
@@ -714,8 +741,22 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             el.set_control_flow(ControlFlow::Wait);
             return;
         }
+        // Patterns move on their own clock. Nothing moves in a window that
+        // nobody can see.
+        let hidden = self.occluded || live.window.is_minimized().unwrap_or(false);
+        let next = self.ctx.pattern_deadline().filter(|_| !hidden);
+        let next = next.map(|at| self.start + Duration::from_secs_f64(at.max(0.0)));
+        if next.is_some_and(|at| at <= now) {
+            self.tick = true;
+            live.window.request_redraw();
+            el.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         // Nothing to draw, but measurements may still be on their way.
-        let mut until = self.wake_at;
+        let mut until = match (self.wake_at, next) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         if live.renderer.stats_pending() {
             let stats = live.renderer.poll_stats();
             if self.ctx.apply_stats(stats) {

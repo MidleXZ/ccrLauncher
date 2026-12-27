@@ -48,7 +48,7 @@ pub fn show(ctx: &mut Context, draggable: bool, capture: bool) -> f32 {
             let mut p = ui.painter();
             p.fill(
                 r,
-                RADIUS,
+                radius(),
                 if i == 2 {
                     Color::hex(0xD23C4B).alpha(hover)
                 } else {
@@ -74,7 +74,7 @@ pub fn show(ctx: &mut Context, draggable: bool, capture: bool) -> f32 {
                     }
                     let front = Rect::from_center_size(r.center() - shift, size);
                     if maximized {
-                        p.fill(front, 2.0, INK);
+                        p.fill(front, 2.0, ink());
                     }
                     p.stroke(front, 2.0, 1.4, color);
                 }

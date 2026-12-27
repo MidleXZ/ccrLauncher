@@ -29,7 +29,8 @@ Modrinth or CurseForge with one click.
   play-time tracking.
 - **Microsoft profile** — online accounts show their current Minecraft skin in the launcher; offline
   profiles keep the generated pixel avatar.
-- **Polished dark UI** — glass panels, animated activity drawer, accent themes and version artwork.
+- **A look of your own** — a dithered, dotted interface in blue and jade with 25 animated backgrounds.
+  Change the colors, dots, motion, panels and artwork, or start from one of eight themes.
 
 ## Start playing
 
@@ -60,4 +61,4 @@ Use the sidebar toggle beside the CCR mark or press **Ctrl+B** (**Cmd+B** on mac
 
 Hold and drag through the sidebar, then release over a page to switch to it. On Windows, use the three buttons beside your profile to minimize, maximize or restore, and close. Drag the page heading to move the window or double-click it to toggle maximization.
 
-In **Settings**, choose **Launcher** for your profile, startup preferences, colors and folders. Choose **Game & Java** for memory, Java runtimes, launch options and CurseForge.
+In **Settings**, choose **Launcher** for your profile, startup preferences and folders. Choose **Appearance** for themes, animated backgrounds, dots and panels. Choose **Game & Java** for memory, Java runtimes, launch options and CurseForge.

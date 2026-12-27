@@ -10,6 +10,7 @@ use crate::geometry::{Rect, Vec2, lerp, vec2};
 use crate::icon::Icon;
 use crate::material::{Corner, Glass, Material};
 use crate::text::{TextEngine, TextLayout};
+use crate::theme::{DotStyle, Flat};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -25,7 +26,18 @@ pub(crate) struct ShapeInst {
     pub kind: u32,
     pub mask: u32,
     pub power: f32,
-    pub pad: f32,
+    /// Size of a dither cell in pixels, 0 for smooth.
+    pub cell: f32,
+}
+
+/// An animated pattern and its place in the pattern atlas, in cells.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
+pub(crate) struct PatternInst {
+    pub rect: [f32; 4],
+    pub atlas: [f32; 2],
+    pub id: u32,
+    pub time: f32,
 }
 
 #[repr(C)]
@@ -103,6 +115,11 @@ const SPRITE: u32 = 2;
 const IMAGE: u32 = 3;
 const ARC: u32 = 4;
 const LINE: u32 = 5;
+pub(crate) const PATTERN: u32 = 7;
+/// The texture the patterns of a frame are drawn into.
+pub(crate) const PATTERN_IMAGE: ImageId = ImageId(u32::MAX - 1);
+/// Width of that texture. Wide enough for one cell every two pixels at 4K.
+const PATTERN_ATLAS: f32 = 2048.0;
 
 /// Handle to an uploaded image. Index 0 is a white pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -137,6 +154,25 @@ pub(crate) struct DrawData {
     pub time: f32,
     pub ppp: f32,
     pub quality: crate::gpu::Quality,
+    pub palette: [[f32; 4]; 3],
+    pub patterns: Vec<PatternInst>,
+    /// Only the time of the patterns changed since the last frame.
+    pub tick: bool,
+    /// Build the pipelines of all patterns in the background.
+    pub all_patterns: bool,
+}
+
+impl DrawData {
+    /// Moves the patterns of the last frame to `time`, without any UI code.
+    pub fn set_pattern_time(&mut self, time: f32) {
+        self.tick = true;
+        for p in &mut self.patterns {
+            p.time = time;
+        }
+        for s in self.shapes.iter_mut().filter(|s| s.kind == PATTERN) {
+            s.color2[0] = time;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -148,6 +184,10 @@ pub(crate) struct Paint {
     pub glass_tint: f32,
     pub reduce_transparency: bool,
     pub increase_contrast: bool,
+    pub flat: Option<Flat>,
+    pub pattern_time: f32,
+    /// Next free place in the pattern atlas: x, y and the height of the row.
+    pattern_at: [f32; 3],
 }
 
 impl Paint {
@@ -165,6 +205,18 @@ impl Paint {
         d.masks.clear();
         d.cmds.clear();
         d.probes.clear();
+        d.patterns.clear();
+        d.tick = false;
+        self.pattern_at = [0.0; 3];
+    }
+
+    /// Corner radii and curve. Flat surfaces cap every radius.
+    fn resolve(&self, corner: Corner, size: Vec2) -> (Vec2, f32) {
+        let Some(f) = self.flat else { return corner.resolve(size) };
+        match corner {
+            Corner::Radius(r) | Corner::Circular(r) => Corner::Circular(r.min(f.radius)).resolve(size),
+            _ => Corner::Circular(f.radius).resolve(size),
+        }
     }
 
     pub fn ensure_layer(&mut self, i: usize) {
@@ -280,8 +332,13 @@ impl Painter<'_> {
             kind: RRECT,
             mask: self.mask,
             power: 2.0,
-            pad: 0.0,
+            cell: 0.0,
         }
+    }
+
+    /// Whole pixels for a cell of `points`.
+    fn cell(&self, points: f32) -> f32 {
+        (points * self.paint.ppp).round().max(1.0)
     }
 
     fn push(&mut self, s: ShapeInst, image: ImageId) {
@@ -301,7 +358,7 @@ impl Painter<'_> {
     }
 
     fn round(&self, s: &mut ShapeInst, r: Rect, corner: Corner) {
-        let (rad, n) = corner.resolve(r.size());
+        let (rad, n) = self.paint.resolve(corner, r.size());
         s.radius = [rad.x * self.paint.ppp, rad.y * self.paint.ppp];
         s.power = n;
     }
@@ -313,7 +370,7 @@ impl Painter<'_> {
     /// The new mask is combined with the painter's current mask, so content a
     /// widget masks for itself still fades at the edge of a scroll area.
     pub fn add_mask(&mut self, rect: Rect, corner: impl Into<Corner>, invert: bool, feather: Feather) -> u32 {
-        let (rad, n) = corner.into().resolve(rect.size());
+        let (rad, n) = self.paint.resolve(corner.into(), rect.size());
         let s = self.paint.ppp;
         let f = feather;
         let m = MaskInst {
@@ -361,6 +418,62 @@ impl Painter<'_> {
         self.push(s, ANY_IMAGE);
     }
 
+    /// Fills a rectangle with an ordered dither from `start` to `end`. The
+    /// share of cells in `end` is the position along `direction`, as in
+    /// [`Painter::gradient`], minus `offset`. With no direction it is
+    /// `-offset` everywhere. `cell` is the size of a cell in points.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dither(
+        &mut self,
+        rect: Rect,
+        corner: impl Into<Corner>,
+        start: Color,
+        end: Color,
+        direction: Vec2,
+        offset: f32,
+        cell: f32,
+        style: DotStyle,
+    ) {
+        let mut s = self.base(rect, start);
+        self.round(&mut s, rect, corner.into());
+        // A clear end keeps the other color, so dots have clean edges.
+        let (a, b) = (start.fade(self.opacity), end.fade(self.opacity));
+        s.color = if a.a <= 0.0 { b.alpha(0.0) } else { a }.to_array();
+        s.color2 = if b.a <= 0.0 { a.alpha(0.0) } else { b }.to_array();
+        s.uv = [direction.x, direction.y, style as u32 as f32, offset];
+        s.cell = self.cell(cell);
+        self.push(s, ANY_IMAGE);
+    }
+
+    /// Draws the animated pattern `id`, from 0 to 24, as dots of `cell`
+    /// points in the first and second color of [`Theme::palette`](crate::Theme::palette).
+    /// It moves with the clock of the window, see
+    /// [`Theme::pattern_fps`](crate::Theme::pattern_fps).
+    pub fn pattern(&mut self, rect: Rect, corner: impl Into<Corner>, id: u32, cell: f32, style: DotStyle, opacity: f32) {
+        if self.hidden || !rect.intersects(&self.clip) {
+            return;
+        }
+        let cell = self.cell(cell);
+        let mut s = self.base(rect, Color::WHITE.alpha(opacity));
+        self.round(&mut s, rect, corner.into());
+        let size = [s.rect[2] - s.rect[0], s.rect[3] - s.rect[1]].map(|v| (v / cell).ceil().clamp(1.0, PATTERN_ATLAS));
+        let at = &mut self.paint.pattern_at;
+        if at[0] + size[0] > PATTERN_ATLAS {
+            *at = [0.0, at[1] + at[2], 0.0];
+        }
+        let place = [at[0], at[1], size[0], size[1]];
+        at[0] += size[0];
+        at[2] = at[2].max(size[1]);
+        let time = self.paint.pattern_time;
+        // The renderer fills in the size of the atlas.
+        self.paint.data.patterns.push(PatternInst { rect: place, atlas: [0.0; 2], id, time });
+        s.kind = PATTERN;
+        s.cell = cell;
+        s.uv = place;
+        s.color2 = [time, style as u32 as f32, 0.0, 1.0];
+        self.push(s, PATTERN_IMAGE);
+    }
+
     /// Draws the outline of a rectangle, centered on its edge.
     pub fn stroke(&mut self, rect: Rect, corner: impl Into<Corner>, width: f32, color: Color) {
         let mut s = self.base(rect, color);
@@ -374,6 +487,9 @@ impl Painter<'_> {
         let mut s = self.base(rect, color);
         self.round(&mut s, rect, corner.into());
         s.soft = softness * self.paint.ppp;
+        if let Some(f) = self.paint.flat {
+            s.cell = self.cell(f.cell);
+        }
         self.push(s, ANY_IMAGE);
     }
 
@@ -417,6 +533,29 @@ impl Painter<'_> {
         self.push(s, image);
     }
 
+    /// Draws an image like [`Painter::image`] in dithered cells of `cell`
+    /// points: in a few steps per channel, or in the colors of
+    /// [`Theme::palette`](crate::Theme::palette) with `duotone`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_dithered(
+        &mut self,
+        rect: Rect,
+        corner: impl Into<Corner>,
+        image: ImageId,
+        uv: Rect,
+        tint: Color,
+        cell: f32,
+        duotone: bool,
+    ) {
+        let mut s = self.base(rect, tint);
+        self.round(&mut s, rect, corner.into());
+        s.uv = [uv.min.x, uv.min.y, uv.max.x, uv.max.y];
+        s.color2 = [0.0, 0.0, 0.0, duotone as u32 as f32];
+        s.kind = IMAGE;
+        s.cell = self.cell(cell);
+        self.push(s, image);
+    }
+
     /// Draws laid out text with its top left corner at `position`.
     pub fn text(&mut self, position: Vec2, layout: &Rc<TextLayout>, color: Color) {
         self.text_scaled(position, layout, color, 1.0, position);
@@ -431,6 +570,24 @@ impl Painter<'_> {
         color: Color,
         scale: f32,
         origin: Vec2,
+    ) {
+        self.glyphs(position, layout, color, scale, origin, 0.0);
+    }
+
+    /// Draws large text as a matrix of dots, one every `cell` points.
+    pub fn text_dots(&mut self, position: Vec2, layout: &Rc<TextLayout>, color: Color, cell: f32) {
+        let cell = self.cell(cell);
+        self.glyphs(position, layout, color, 1.0, position, cell);
+    }
+
+    fn glyphs(
+        &mut self,
+        position: Vec2,
+        layout: &Rc<TextLayout>,
+        color: Color,
+        scale: f32,
+        origin: Vec2,
+        cell: f32,
     ) {
         let (pos, l, c, about) = (position, layout, color, origin);
         if self.hidden || c.a * self.opacity <= 0.002 {
@@ -471,6 +628,11 @@ impl Painter<'_> {
             s.rect = [min.x, min.y, max.x, max.y];
             s.uv = e.uv;
             s.kind = if e.color { SPRITE } else { GLYPH };
+            if cell > 0.0 && !e.color {
+                // The dots of all glyphs share one grid that moves with the text.
+                s.cell = cell;
+                s.radius = [(pos.x * ppp).round(), (pos.y * ppp).round()];
+            }
             self.push(s, ANY_IMAGE);
         }
     }
@@ -530,6 +692,9 @@ impl Painter<'_> {
     pub fn glass(&mut self, g: &Glass) {
         if self.hidden || g.presence <= 0.001 || g.shapes.is_empty() || self.opacity <= 0.001 {
             return;
+        }
+        if let Some(f) = self.paint.flat {
+            return self.flat_glass(g, f);
         }
         let s = self.paint.ppp;
         let m: &Material = &g.material;
@@ -634,5 +799,42 @@ impl Painter<'_> {
         let l = &mut self.paint.layers[self.layer];
         l.order.push((true, l.glasses.len() as u32, ImageId(0)));
         l.glasses.push((inst, g.stat_key));
+    }
+
+    /// Glass as a flat surface with a dither ramp.
+    fn flat_glass(&mut self, g: &Glass, f: Flat) {
+        let m = &g.material;
+        // Blurs and label lenses only bend what is below them.
+        if m.shadow <= 0.0 {
+            return;
+        }
+        let opacity = self.opacity;
+        self.opacity *= g.presence.min(1.0);
+        // Lenses are the thumbs of controls, everything else is a surface.
+        let lens = m.glass_tint_response <= 0.0;
+        // Fields sit in the page, thick surfaces lie on top of it.
+        let raised = ((m.shadow_radius - 16.0) / 18.0).clamp(0.0, 1.0);
+        for sh in &g.shapes {
+            let tint = sh.tint.or(m.tint).filter(|c| c.a > 0.0);
+            if raised > 0.0 && !lens {
+                let below = sh.rect.translate(vec2(0.0, 6.0));
+                self.shadow(below, sh.corner, 14.0, Color::black(0.55 * raised));
+            }
+            match tint {
+                Some(c) => self.fill(sh.rect, sh.corner, if lens { c } else { c.alpha(1.0) }),
+                None if !lens => self.fill(sh.rect, sh.corner, f.well.lerp(f.fill, raised)),
+                None => {}
+            }
+            if raised > 0.0 && !lens && tint.is_none() {
+                let ramp = f.ramp.fade(raised);
+                self.dither(sh.rect, sh.corner, ramp.alpha(0.0), ramp, vec2(0.7, 1.0), 0.95, f.cell, DotStyle::Bayer);
+            }
+            let line = if lens { f.line.alpha(1.0 - tint.map_or(0.0, |c| c.a)) } else { f.line };
+            self.stroke(sh.rect, sh.corner, 1.0, line);
+            if let Some((_, glow)) = g.glow {
+                self.fill(sh.rect, sh.corner, Color::white(0.10 * glow));
+            }
+        }
+        self.opacity = opacity;
     }
 }

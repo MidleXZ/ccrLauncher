@@ -26,7 +26,7 @@ impl Widget for ColorPicker<'_> {
         let mut r = ui.allocate_response(vec2(46.0, 30.0), Sense::Click);
         ui.ctx.focusable(r.id);
         if let Some(n) = ui.access(r.id, Role::ColorWell, r.rect) {
-            n.label("Color").value(format!("#{:06X}", self.color.to_hex() >> 8));
+            n.label("Color").value(format!("#{:06X}", self.color.to_hex()));
         }
         if r.hovered {
             ui.ctx.cursor = Cursor::Pointer;

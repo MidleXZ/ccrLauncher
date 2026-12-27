@@ -72,6 +72,23 @@ impl Headless {
         vec2(self.size.0 as f32, self.size.1 as f32) / self.ppp
     }
 
+    /// Advances time by `dt` seconds and moves only the animated patterns, as
+    /// the window host does between frames of the app.
+    pub fn tick(&mut self, dt: f64) {
+        self.time += dt;
+        let t0 = std::time::Instant::now();
+        self.ctx.tick_patterns(self.time);
+        self.info.last.ui_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        let t1 = std::time::Instant::now();
+        self.renderer.render(&self.ctx.paint.data, &self.view, self.size.0, self.size.1);
+        self.info.last.encode_ms = t1.elapsed().as_secs_f32() * 1000.0;
+        let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let stats = self.renderer.poll_stats();
+        self.ctx.apply_stats(stats);
+        self.info.gpu = self.renderer.frame_stats;
+        self.info.last.gpu_ms = self.info.gpu.gpu_ms_last;
+    }
+
     /// Advances time by `dt` seconds, runs one frame of `app` with `events` and
     /// renders it.
     pub fn step(&mut self, app: &mut dyn App, dt: f64, events: &[Event]) {

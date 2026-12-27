@@ -161,11 +161,15 @@ impl Widget for Segmented<'_> {
 
         let thumb = thumb_rect(ui.ctx, vec2(ox + d.pos.value, rect.center().y), &f);
         let lift = f.lift.clamp(0.0, 1.0);
-        let knob =
-            self.knob.unwrap_or(if ui.surface.darkness() > 0.5 { Color::gray(0.42) } else { Color::WHITE });
+        let theme = &ui.ctx.theme;
+        let knob = self.knob.unwrap_or(match theme.flat {
+            Some(f) => f.fill.lerp(theme.accent, 0.50),
+            None if ui.surface.darkness() > 0.5 => Color::gray(0.42),
+            None => Color::WHITE,
+        });
         let track_c = self.track.unwrap_or(ui.surface.fill_color());
         let text_c = Color::BLACK.lerp(Color::WHITE, ui.surface.darkness());
-        let quiet_c = ui.surface.secondary_color().fade(0.78);
+        let quiet_c = ui.surface.secondary_color();
         // The face is painted as a separate platter below the labels, so the
         // labels stay sharp on top of it and both bend in the lens.
         let mut glass = thumb_glass(ui.ctx, thumb, &f, knob, k);

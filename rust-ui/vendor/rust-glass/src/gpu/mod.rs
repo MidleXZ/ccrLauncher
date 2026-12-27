@@ -13,12 +13,14 @@
 //! draw every frame in full.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::paint::{Cmd, DrawData, GShapeInst, GlassInst, ImageId, MaskInst, ShapeInst};
+use crate::paint::{
+    Cmd, DrawData, GShapeInst, GlassInst, ImageId, MaskInst, PATTERN_IMAGE, PatternInst, ShapeInst,
+};
 use crate::text::{ATLAS_SIZE, SPRITE_ATLAS_SIZE, TextEngine};
 
 const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
@@ -36,6 +38,10 @@ const HALF_BLUR: f32 = 6.0;
 const HALF_MIN: f32 = 64.0;
 /// Shape kind of the inside of glass drawn at half resolution.
 const HALF_SHAPE: u32 = 6;
+/// Brightness and color of each cell of an animated pattern.
+const PATTERN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
+/// Number of patterns in pattern.wgsl.
+const PATTERNS: u32 = 25;
 
 /// Device and queue, shared by all windows.
 pub struct Gpu {
@@ -101,6 +107,7 @@ struct Globals {
     /// The quality step: 0 full, 1 reduced, 2 low.
     quality: f32,
     pad: [f32; 3],
+    palette: [[f32; 4]; 3],
 }
 
 /// How far the renderer may simplify glass to keep up with the display.
@@ -344,7 +351,8 @@ fn glass_body(data: &DrawData, g: &GlassInst) -> Px {
 
 /// Where a shape can draw, before its clip.
 fn shape_extent(s: &ShapeInst) -> Px {
-    let e = s.soft * 2.5 + s.stroke + 1.0;
+    // Dots of a glyph can start a cell outside it.
+    let e = s.soft * 2.5 + s.stroke + 1.0 + if s.kind == 1 { s.cell } else { 0.0 };
     Px {
         x0: s.rect[0].min(s.rect[2]) - e,
         y0: s.rect[1].min(s.rect[3]) - e,
@@ -441,6 +449,7 @@ impl Damage {
         let mut gh = hash_bytes(0, bytemuck::cast_slice(&data.clear));
         gh = hash_bytes(gh, bytemuck::cast_slice(&data.light));
         gh = hash_bytes(gh, bytemuck::bytes_of(&data.ppp));
+        gh = hash_bytes(gh, bytemuck::cast_slice(&data.palette));
         if gh != self.globals {
             self.globals = gh;
             self.valid = false;
@@ -746,15 +755,44 @@ impl Growable {
     }
 }
 
+/// A pipeline built when it is first needed. Compiling a shader can take
+/// longer than everything else at the start of an app.
+struct Pipe {
+    built: OnceLock<wgpu::RenderPipeline>,
+    build: Box<dyn Fn() -> wgpu::RenderPipeline + Send + Sync>,
+}
+
+impl Pipe {
+    fn get(&self) -> &wgpu::RenderPipeline {
+        self.built.get_or_init(&self.build)
+    }
+    /// Builds the missing ones of `pipes` at the same time.
+    fn prepare<'a>(pipes: impl Iterator<Item = &'a Pipe>) {
+        std::thread::scope(|s| {
+            for p in pipes.filter(|p| p.built.get().is_none()) {
+                s.spawn(|| p.get());
+            }
+        });
+    }
+}
+
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    shape_pipe: wgpu::RenderPipeline,
-    glass_pipe: wgpu::RenderPipeline,
-    half_pipe: wgpu::RenderPipeline,
-    blur_pipe: wgpu::RenderPipeline,
-    present_pipe: wgpu::RenderPipeline,
+    shape_pipe: Arc<Pipe>,
+    glass_pipe: Pipe,
+    half_pipe: Pipe,
+    blur_pipe: Pipe,
+    present_pipe: Pipe,
     stats_pipe: wgpu::ComputePipeline,
+    /// One for each pattern, so that an app pays for those it shows.
+    pattern_pipes: Arc<Vec<Pipe>>,
+    all_patterns: bool,
+    pattern_layout: wgpu::BindGroupLayout,
+    patterns: Growable,
+    /// What the pattern atlas holds, and its size.
+    drawn_patterns: Vec<PatternInst>,
+    pattern_size: [u32; 2],
     shape_layout: wgpu::BindGroupLayout,
     glass_layout: wgpu::BindGroupLayout,
     backdrop_layout: wgpu::BindGroupLayout,
@@ -818,6 +856,7 @@ impl Renderer {
         let glass_mod = module("glass", format!("{common}\n{}", include_str!("glass.wgsl")));
         let blur_mod = module("blur", include_str!("blur.wgsl").into());
         let stats_mod = module("stats", include_str!("stats.wgsl").into());
+        let pattern_mod = module("pattern", include_str!("pattern.wgsl").into());
 
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let fr = wgpu::ShaderStages::FRAGMENT;
@@ -879,6 +918,7 @@ impl Renderer {
         let image_layout = layout("image", &[texture(0, fr)]);
         let backdrop_layout = layout("backdrop", &[texture(0, fr)]);
         let blur_layout = layout("blur", &[texture(0, fr), sampler_entry(1, fr)]);
+        let pattern_layout = layout("pattern", &[storage(0, vf, true)]);
         let stats_layout = layout(
             "stats",
             &[
@@ -898,19 +938,21 @@ impl Renderer {
             })
         };
         let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-        let pipe = |label: &str,
+        let pipe = |label: &'static str,
                     layout: &wgpu::PipelineLayout,
                     m: &wgpu::ShaderModule,
-                    (vs, fs): (&str, &str),
+                    (vs, fs): (&'static str, &'static str),
                     topo,
                     format,
                     blend,
-                    constants: &[(&str, f64)]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    pattern: Option<u32>| {
+            let (device, layout, m) = (device.clone(), layout.clone(), m.clone());
+            let constants: Vec<_> = pattern.map(|id| ("PATTERN", id as f64)).into_iter().collect();
+            let build = move || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(layout),
+                layout: Some(&layout),
                 vertex: wgpu::VertexState {
-                    module: m,
+                    module: &m,
                     entry_point: Some(vs),
                     compilation_options: Default::default(),
                     buffers: &[],
@@ -919,9 +961,12 @@ impl Renderer {
                 depth_stencil: None,
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: m,
+                    module: &m,
                     entry_point: Some(fs),
-                    compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend,
@@ -935,10 +980,11 @@ impl Renderer {
                 }),
                 multiview_mask: None,
                 cache: None,
-            })
+            });
+            Pipe { built: OnceLock::new(), build: Box::new(build) }
         };
         use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
-        let shape_pipe = pipe(
+        let shape_pipe = Arc::new(pipe(
             "shape",
             &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
             &shape_mod,
@@ -946,8 +992,13 @@ impl Renderer {
             TriangleStrip,
             SCENE_FORMAT,
             Some(premultiplied),
-            &[],
-        );
+            None,
+        ));
+        // Every frame needs it. Start now, while the app sets itself up.
+        let first = shape_pipe.clone();
+        std::thread::spawn(move || {
+            first.get();
+        });
         let glass_pl = pipe_layout(&[Some(&glass_layout), Some(&backdrop_layout)]);
         let glass_pipe = pipe(
             "glass",
@@ -957,7 +1008,7 @@ impl Renderer {
             TriangleStrip,
             SCENE_FORMAT,
             Some(premultiplied),
-            &[],
+            None,
         );
         let half_pipe = pipe(
             "glass half",
@@ -967,13 +1018,20 @@ impl Renderer {
             TriangleStrip,
             HALF_FORMAT,
             None,
-            &[],
+            None,
         );
         let blur_pl = pipe_layout(&[Some(&blur_layout)]);
         let blur_pipe =
-            pipe("blur", &blur_pl, &blur_mod, ("vs", "fs"), TriangleList, SCENE_FORMAT, None, &[]);
+            pipe("blur", &blur_pl, &blur_mod, ("vs", "fs"), TriangleList, SCENE_FORMAT, None, None);
         let present_pipe =
-            pipe("present", &blur_pl, &blur_mod, ("vs", "present"), TriangleList, output, None, &[]);
+            pipe("present", &blur_pl, &blur_mod, ("vs", "present"), TriangleList, output, None, None);
+        let pattern_pl = pipe_layout(&[Some(&pattern_layout)]);
+        let pattern_pipes: Vec<_> = (0..PATTERNS)
+            .map(|id| {
+                let stages = ("vs", "fs");
+                pipe("pattern", &pattern_pl, &pattern_mod, stages, TriangleStrip, PATTERN_FORMAT, None, Some(id))
+            })
+            .collect();
         let stats_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("stats"),
             layout: Some(&pipe_layout(&[Some(&stats_layout)])),
@@ -1005,6 +1063,7 @@ impl Renderer {
         let glasses = Growable::new(&device, "glasses", 128 * std::mem::size_of::<GlassInst>() as u64);
         let gshapes = Growable::new(&device, "gshapes", 256 * std::mem::size_of::<GShapeInst>() as u64);
         let masks = Growable::new(&device, "masks", 64 * std::mem::size_of::<MaskInst>() as u64);
+        let patterns = Growable::new(&device, "patterns", 32 * std::mem::size_of::<PatternInst>() as u64);
         let probes = buffer("probes", MAX_PROBES * 16, U::STORAGE | U::COPY_DST);
         let stats = buffer("stats", MAX_PROBES * 8, U::STORAGE | U::COPY_SRC);
         let infos = buffer("infos", MAX_PASSES * INFO_STRIDE, U::UNIFORM | U::COPY_DST);
@@ -1061,6 +1120,12 @@ impl Renderer {
             blur_pipe,
             present_pipe,
             stats_pipe,
+            pattern_pipes: Arc::new(pattern_pipes),
+            all_patterns: false,
+            pattern_layout,
+            patterns,
+            drawn_patterns: Vec::new(),
+            pattern_size: [0; 2],
             shape_layout,
             glass_layout,
             backdrop_layout,
@@ -1398,6 +1463,87 @@ impl Renderer {
         self.damage.valid = false;
     }
 
+    /// Gets the patterns of the frame ready. Returns true when they have to be
+    /// drawn because they moved or changed.
+    fn prepare_patterns(&mut self, data: &DrawData) -> bool {
+        if data.patterns.is_empty() {
+            return false;
+        }
+        let mut need = self.pattern_size;
+        for p in &data.patterns {
+            need = [need[0].max((p.rect[0] + p.rect[2]) as u32), need[1].max((p.rect[1] + p.rect[3]) as u32)];
+        }
+        if need != self.pattern_size {
+            // Room to spare, so resizing the window does not make one per frame.
+            let size = need.map(|v| v.next_multiple_of(256).min(self.device.limits().max_texture_dimension_2d));
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("patterns"),
+                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: PATTERN_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("patterns"),
+                layout: &self.image_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&tex.create_view(&Default::default())),
+                }],
+            });
+            self.images.insert(PATTERN_IMAGE.0, (tex, group));
+            self.pattern_size = size;
+            self.drawn_patterns.clear();
+        }
+        if self.drawn_patterns == data.patterns {
+            return false;
+        }
+        self.drawn_patterns.clone_from(&data.patterns);
+        let atlas = self.pattern_size.map(|v| v as f32);
+        let list: Vec<PatternInst> = data.patterns.iter().map(|p| PatternInst { atlas, ..*p }).collect();
+        self.patterns.write(&self.device, &self.queue, &list);
+        true
+    }
+
+    fn pattern_pipe(&self, p: &PatternInst) -> &Pipe {
+        &self.pattern_pipes[p.id.min(PATTERNS - 1) as usize]
+    }
+
+    fn draw_patterns(&self, enc: &mut wgpu::CommandEncoder, timing: Option<&Timing>) {
+        let Some((tex, _)) = self.images.get(&PATTERN_IMAGE.0) else { return };
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pattern list"),
+            layout: &self.pattern_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.patterns.buffer.as_entire_binding() }],
+        });
+        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("patterns"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &tex.create_view(&Default::default()),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            timestamp_writes: timing.map(|tm| wgpu::RenderPassTimestampWrites {
+                query_set: &tm.set,
+                beginning_of_pass_write_index: Some(0),
+                end_of_pass_write_index: None,
+            }),
+            ..Default::default()
+        });
+        rp.set_bind_group(0, &group, &[]);
+        for (i, p) in (0..).zip(&self.drawn_patterns) {
+            rp.set_pipeline(self.pattern_pipe(p).get());
+            rp.draw(0..4, i..i + 1);
+        }
+    }
+
     /// Split the command list into passes, see the module docs.
     ///
     /// Every command gets the earliest pass that still draws it after everything
@@ -1576,12 +1722,32 @@ impl Renderer {
     pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
         self.set_quality(data.quality);
         self.ensure_targets(w, h);
+        let new_patterns = self.prepare_patterns(data);
+        if data.all_patterns && !std::mem::replace(&mut self.all_patterns, true) {
+            let all = self.pattern_pipes.clone();
+            std::thread::spawn(move || Pipe::prepare(all.iter()));
+        }
+        let glass = [&self.glass_pipe, &self.half_pipe, &self.blur_pipe];
+        Pipe::prepare(
+            [&*self.shape_pipe, &self.present_pipe]
+                .into_iter()
+                .chain(glass.into_iter().filter(|_| !data.glasses.is_empty()))
+                .chain(data.patterns.iter().map(|p| self.pattern_pipe(p))),
+        );
         let (dev, q) = (self.device.clone(), self.queue.clone());
         let tex = self.targets.as_ref().unwrap().tex;
         let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let mut grid = std::mem::take(&mut self.grid);
         let mut plan = std::mem::take(&mut self.plan);
-        Self::plan_into(data, screen, &mut grid, &mut plan);
+        // With a moving pattern behind the whole window, the plan and the
+        // buffers of the last frame still hold.
+        let tick = data.tick && self.damage.valid && data.glasses.is_empty() && data.shapes.iter().any(|s| {
+            let r = shape_extent(s).intersect(&Px::new(s.clip));
+            s.kind == crate::paint::PATTERN && r.x0 <= 0.0 && r.y0 <= 0.0 && r.x1 >= w as f32 && r.y1 >= h as f32
+        });
+        if !tick {
+            Self::plan_into(data, screen, &mut grid, &mut plan);
+        }
         self.grid = grid;
         // Backdrops for the passes with glass. A new one makes the frame full.
         for (pi, pass) in plan.passes.iter().enumerate() {
@@ -1592,9 +1758,10 @@ impl Renderer {
         if self.full_redraw {
             self.damage.valid = false;
         }
-        let area = match self.damage.find(data, &plan, screen) {
-            Some(f) => f.area,
-            None => Px { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 },
+        let area = if tick {
+            screen
+        } else {
+            self.damage.find(data, &plan, screen).map_or(Px { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }, |f| f.area)
         };
         let dirty = std::mem::take(&mut self.damage.dirty);
         let mut sc = std::mem::take(&mut self.scratch);
@@ -1618,7 +1785,7 @@ impl Renderer {
                 kind: 0,
                 mask: 0,
                 power: 2.0,
-                pad: 0.0,
+                cell: 0.0,
             });
             plan.shapes.len() as u32 - 1
         });
@@ -1661,7 +1828,7 @@ impl Renderer {
                     kind: HALF_SHAPE,
                     mask: g.mask,
                     power: 2.0,
-                    pad: 0.0,
+                    cell: 0.0,
                 });
             }
         }
@@ -1699,8 +1866,8 @@ impl Renderer {
             probe_ranges.push(first..probe_list.len() as u32);
         }
 
-        let masks_new = self.masks.write(&dev, &q, &data.masks);
-        if self.shapes.write(&dev, &q, &plan.shapes) | masks_new {
+        let masks_new = !tick && self.masks.write(&dev, &q, &data.masks);
+        if !tick && (self.shapes.write(&dev, &q, &plan.shapes) | masks_new) {
             self.shape_group = Self::group4(
                 &dev,
                 &self.shape_layout,
@@ -1734,6 +1901,7 @@ impl Renderer {
                 ppp: data.ppp,
                 quality: self.quality_step() as f32,
                 pad: [0.0; 3],
+                palette: data.palette,
             }),
         );
         let n_probes = probe_list.len();
@@ -1767,6 +1935,9 @@ impl Renderer {
             redrawn_px: if nothing { 0 } else { area.area() as u64 },
             quality: Quality::from_step(self.quality_step()),
         };
+        if new_patterns {
+            self.draw_patterns(&mut enc, time_this);
+        }
         // Everything is drawn inside the changed area only.
         let scissor = {
             let x0 = (area.x0.max(0.0) as u32).min(t.tex.0);
@@ -1823,7 +1994,7 @@ impl Renderer {
                             })],
                             ..Default::default()
                         });
-                        rp.set_pipeline(&self.blur_pipe);
+                        rp.set_pipeline(self.blur_pipe.get());
                         let mut from_scene = None;
                         for &(x0, y0, x1, y1, first) in copied.iter() {
                             // A capture without the full size copy reads the
@@ -1874,7 +2045,7 @@ impl Renderer {
                         ..Default::default()
                     });
                     rp.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
-                    rp.set_pipeline(&self.half_pipe);
+                    rp.set_pipeline(self.half_pipe.get());
                     rp.set_bind_group(0, &self.glass_group, &[]);
                     if let Some(lv) = level {
                         rp.set_bind_group(1, &lv.glass_group, &[]);
@@ -1901,7 +2072,7 @@ impl Renderer {
                     ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
                 })],
                 timestamp_writes: match (time_this, pi) {
-                    (Some(tm), 0) => Some(wgpu::RenderPassTimestampWrites {
+                    (Some(tm), 0) if !new_patterns => Some(wgpu::RenderPassTimestampWrites {
                         query_set: &tm.set,
                         beginning_of_pass_write_index: Some(0),
                         end_of_pass_write_index: None,
@@ -1916,7 +2087,7 @@ impl Renderer {
                 && let Some((_, g)) = self.images.get(&0)
             {
                 mode = 1;
-                rp.set_pipeline(&self.shape_pipe);
+                rp.set_pipeline(self.shape_pipe.get());
                 rp.set_bind_group(0, &self.shape_group, &[]);
                 rp.set_bind_group(1, &self.atlas_group, &[]);
                 rp.set_bind_group(2, g, &[]);
@@ -1927,7 +2098,7 @@ impl Renderer {
                     Item::Shapes { start, end, image } => {
                         if mode != 1 {
                             mode = 1;
-                            rp.set_pipeline(&self.shape_pipe);
+                            rp.set_pipeline(self.shape_pipe.get());
                             rp.set_bind_group(0, &self.shape_group, &[]);
                             rp.set_bind_group(1, &self.atlas_group, &[]);
                         }
@@ -1947,7 +2118,7 @@ impl Renderer {
                         let half = half_shapes[index as usize];
                         if half != u32::MAX {
                             if mode != 1 {
-                                rp.set_pipeline(&self.shape_pipe);
+                                rp.set_pipeline(self.shape_pipe.get());
                                 rp.set_bind_group(0, &self.shape_group, &[]);
                                 rp.set_bind_group(1, &self.atlas_group, &[]);
                             }
@@ -1957,7 +2128,7 @@ impl Renderer {
                         }
                         if mode != 2 {
                             mode = 2;
-                            rp.set_pipeline(&self.glass_pipe);
+                            rp.set_pipeline(self.glass_pipe.get());
                             rp.set_bind_group(0, &self.glass_group, &[]);
                             rp.set_bind_group(1, &lv.glass_group, &[]);
                         }
@@ -1982,12 +2153,12 @@ impl Renderer {
                 timestamp_writes: time_this.map(|tm| wgpu::RenderPassTimestampWrites {
                     query_set: &tm.set,
                     // Without scene passes the frame starts here.
-                    beginning_of_pass_write_index: passes.is_empty().then_some(0),
+                    beginning_of_pass_write_index: (passes.is_empty() && !new_patterns).then_some(0),
                     end_of_pass_write_index: Some(1),
                 }),
                 ..Default::default()
             });
-            rp.set_pipeline(&self.present_pipe);
+            rp.set_pipeline(self.present_pipe.get());
             rp.set_bind_group(0, &t.present_group, &[]);
             rp.draw(0..3, 0..1);
         }

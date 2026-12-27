@@ -1,6 +1,6 @@
 {
   "name": "ccr-launcher",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "ccrLauncher — a modern Minecraft launcher with instances, Fabric/Forge/NeoForge/Quilt and one-click mods from Modrinth and CurseForge.",
   "main": "./out/main/index.js",
   "author": {
