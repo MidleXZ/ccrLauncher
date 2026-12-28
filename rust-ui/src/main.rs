@@ -155,6 +155,7 @@ struct LauncherApp {
     detail_min_mb: f32,
     detail_max_mb: f32,
     detail_installed: Vec<InstalledMod>,
+    detail_query: String,
     confirm_delete: bool,
 
     // Microsoft sign-in
@@ -312,6 +313,7 @@ impl LauncherApp {
             detail_min_mb: 1024.0,
             detail_max_mb: 4096.0,
             detail_installed: Vec::new(),
+            detail_query: String::new(),
             confirm_delete: false,
             auth: AuthState::default(),
             auth_open: false,
@@ -1417,6 +1419,13 @@ fn paint_empty_card(ui: &mut Ui, rect: Rect, icon: Icon, title: &str, message: &
     );
 }
 
+/// Indices of the mods whose name or file name contains `query`.
+fn matching_mods(mods: &[InstalledMod], query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let hit = |text: &str| text.to_lowercase().contains(&query);
+    (0..mods.len()).filter(|&i| hit(&mods[i].name) || hit(&mods[i].file_name)).collect()
+}
+
 fn text_field_at(
     ui: &mut Ui,
     source: impl std::hash::Hash,
@@ -2181,6 +2190,7 @@ impl LauncherApp {
         self.detail_max_mb = instance.memory_max_mb as f32;
         self.detail_tab = 0;
         self.detail_installed.clear();
+        self.detail_query.clear();
         self.detail_open = true;
         self.refresh_detail_installed();
     }
@@ -4810,9 +4820,27 @@ impl LauncherApp {
                             "Install mods from the Mods page and they will show up here.",
                         );
                     } else {
-                        let mut i = 0;
-                        while i < self.detail_installed.len() {
-                            let row = ui.allocate(vec2(w, 58.0));
+                        let search = ui.allocate(vec2(w, 38.0));
+                        let before = self.detail_query.clone();
+                        text_field_at(ui, "detail-mod-search", search, &mut self.detail_query, "Search installed mods");
+                        if self.detail_query != before {
+                            rust_glass::widgets::scroll::set_scroll_offset(ui, "detail-mods-scroll", Vec2::ZERO);
+                        }
+                        ui.allocate(vec2(w, 12.0));
+                        // Sized for the whole list, so the dialog stays put while searching.
+                        const ROW: f32 = 66.0;
+                        let room = (ui.ctx.screen.height() - 376.0).clamp(ROW * 2.0, ROW * 6.5);
+                        let height = (self.detail_installed.len() as f32 * ROW).clamp(144.0, room.max(144.0));
+                        let shown = matching_mods(&self.detail_installed, &self.detail_query);
+                        if shown.is_empty() {
+                            let empty = ui.allocate(vec2(w, height));
+                            paint_empty_card(ui, empty, Icon::Search, "No matching mods", "Try another name.");
+                            return;
+                        }
+                        let mut removed = None;
+                        let list = ScrollArea::new().id("detail-mods-scroll").height(height).fade(12.0, 18.0);
+                        list.show_rows(ui, ROW, shown.len(), |ui, rows| for &i in &shown[rows] {
+                            let row = ui.allocate(vec2(w - 14.0, 58.0));
                             paint_card(ui, row, 0.0);
                             let tile = Rect::from_min_size(
                                 vec2(row.min.x + 12.0, row.center().y - 16.0),
@@ -4852,7 +4880,7 @@ impl LauncherApp {
                                 vec2(62.0, 30.0),
                             );
                             let mut enabled = self.detail_installed[i].enabled;
-                            if toggle_at(ui, ("detail-mod-toggle", i), toggle_rect, &mut enabled) {
+                            if toggle_at(ui, ("detail-mod-toggle", &mod_id), toggle_rect, &mut enabled) {
                                 self.detail_installed[i].enabled = enabled;
                                 self.call_async(
                                     "toggleMod",
@@ -4861,29 +4889,26 @@ impl LauncherApp {
                                     30,
                                 );
                             }
-                            let mut removed = false;
                             if icon_square_button(
                                 ui,
-                                ("detail-mod-trash", i),
+                                ("detail-mod-trash", &mod_id),
                                 trash_rect,
                                 Icon::Trash,
                                 Tone::Danger,
                             ) {
-                                self.detail_installed.retain(|m| m.id != mod_id);
                                 self.call_async(
                                     "deleteInstalled",
                                     "deleteMod",
                                     json!([instance.id.clone(), mod_id, "mod"]),
                                     30,
                                 );
-                                removed = true;
+                                removed = Some(i);
                             }
                             ui.allocate(vec2(w, 8.0));
-                            if !removed {
-                                i += 1;
-                            }
+                        });
+                        if let Some(i) = removed {
+                            self.detail_installed.remove(i);
                         }
-                        ui.allocate(vec2(w, 4.0));
                     }
                 }
             }
@@ -5456,7 +5481,8 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut app = LauncherApp::new(demo);
     app.capturing = true;
-    let mut host = Headless::new(1440, 900, 1.0)?;
+    let (width, height) = if std::env::args().any(|arg| arg == "--compact") { (1080, 700) } else { (1440, 900) };
+    let mut host = Headless::new(width, height, 1.0)?;
     app.setup(&mut host.ctx);
     let settle = |app: &mut LauncherApp, host: &mut Headless, rounds: usize| {
         for _ in 0..rounds {
@@ -5466,7 +5492,7 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     };
     let save = |host: &Headless, name: &str| -> Result<(), String> {
         let path = PathBuf::from(dir).join(name);
-        image::save_buffer(&path, &host.pixels(), 1440, 900, image::ColorType::Rgba8)
+        image::save_buffer(&path, &host.pixels(), width, height, image::ColorType::Rgba8)
             .map_err(|e| e.to_string())?;
         println!("saved {}", path.display());
         Ok(())
@@ -5512,6 +5538,26 @@ fn capture_overlays(dir: &str, demo: bool) -> Result<(), String> {
     app.refresh_detail_installed();
     settle(&mut app, &mut host, 5);
     save(&host, "09-detail-mods.png")?;
+    // A long list keeps the dialog on screen, scrolls and can be searched.
+    app.detail_installed = (1..=48).map(|i| InstalledMod {
+        id: format!("mod-{i}"), name: format!("Example Mod {i}"), file_name: format!("example-mod-{i}.jar"),
+        enabled: i % 5 != 0, ..Default::default()
+    }).collect();
+    host.settle(&mut app, 1.2);
+    save(&host, "09-detail-mods-long.png")?;
+    host.step(&mut app, 0.016, &[Event::PointerMoved(host.ctx.screen.center() + vec2(0.0, 100.0)), Event::Scroll(vec2(0.0, -900.0))]);
+    host.settle(&mut app, 0.6);
+    save(&host, "09-detail-mods-scrolled.png")?;
+    let field = host.ctx.screen.center() - vec2(0.0, if height < 900 { 61.0 } else { 113.0 });
+    for event in [Event::PointerMoved(field), Event::PointerDown, Event::PointerUp, Event::Text("mod 4".into())] {
+        host.step(&mut app, 0.016, &[event]);
+    }
+    host.settle(&mut app, 1.2);
+    if app.detail_query != "mod 4" { return Err("The mod search did not take text".into()); }
+    save(&host, "09-detail-mods-search.png")?;
+    app.detail_query = "nothing".into();
+    host.settle(&mut app, 1.2);
+    save(&host, "09-detail-mods-none.png")?;
     app.detail_open = false;
     settle(&mut app, &mut host, 3);
     app.detail_id = None;

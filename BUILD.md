@@ -111,7 +111,7 @@ Run `cargo test --release --manifest-path rust-ui/Cargo.toml` to check the C++ r
 On Windows use `cargo +stable-x86_64-pc-windows-msvc` in place of `cargo` if GNU is the default.
 The build uses the cc crate to compile rust-ui/native/artwork.cpp. The output is linked into the Rust executable.
 
-Use `--demo --capture <dir>` for the main screens, `--demo --compact --collapsed --capture <dir>` for a minimum-size window with the sidebar folded, and `--demo --capture-overlays <dir>` for dialogs.
+Use `--demo --capture <dir>` for the main screens, `--demo --compact --collapsed --capture <dir>` for a minimum-size window with the sidebar folded, and `--demo --capture-overlays <dir>` for dialogs (add `--compact` for the minimum size).
 The native UI remembers the sidebar state in ccrLauncher/sidebar.txt under the user configuration directory. The look is kept beside it in appearance.json. A damaged or older file falls back to the defaults. Demo mode skips preference writes.
 
 ## Window and navigation checks

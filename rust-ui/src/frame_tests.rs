@@ -108,3 +108,13 @@ fn native_controls_and_sidebar() {
         }
     }
 }
+
+#[test]
+fn installed_mods_match_by_name_or_file() {
+    let mods = [("Lithium", "lithium-fabric.jar"), ("Entity Culling", "entityculling.jar")]
+        .map(|(name, file)| InstalledMod { name: name.into(), file_name: file.into(), ..Default::default() });
+    assert_eq!(matching_mods(&mods, " LITH "), [0]);
+    assert_eq!(matching_mods(&mods, "entityculling"), [1]);
+    assert_eq!(matching_mods(&mods, ""), [0, 1]);
+    assert!(matching_mods(&mods, "sodium").is_empty());
+}
